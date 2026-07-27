@@ -21,6 +21,9 @@ Commands
     deploy         Model-zoo deploy: regenerates + builds, but flashes ONLY the
                    signed app (see NOTES). Always follow with `flash`.
     regs           Dump core registers (dev mode only).
+    gdb            Load the ELF into RAM in dev mode under GDB and bracket where
+                   the firmware hangs (breakpoints on assert_failed /
+                   CameraPipeline_Init / LCD_init).
     all            sync + build + flash
 
 -----------------------------------------------------------------------------
@@ -375,6 +378,75 @@ def cmd_regs() -> None:
     note("PC 0x34xxxxxx = the application is executing from AXISRAM")
 
 
+def cmd_gdb() -> None:
+    """Load the app into RAM in dev mode and bracket where it hangs."""
+    head("dev-mode RAM load under GDB (locate a hang)")
+    if not require_dev_mode():
+        return
+    if not GDBSERVER:
+        bad("no ST-LINK_gdbserver found")
+        return
+    if not GDB:
+        bad("no arm-none-eabi-gdb found")
+        return
+    elf = OUT / f"{PROJNAME}.elf"
+    if not elf.exists():
+        bad("no ELF - run: pjw build")
+        return
+    note(f"gdbserver: {GDBSERVER.parents[2].name}")
+
+    # a stale server holds port 61234 and makes gdb time out
+    subprocess.run(["taskkill", "/F", "/IM", "ST-LINK_gdbserver.exe"],
+                   capture_output=True, text=True)
+    time.sleep(1.0)
+
+    logp = Path(r"C:\m\pjw_gdbserver.log")
+    logp.parent.mkdir(parents=True, exist_ok=True)
+    with logp.open("w") as lf:
+        srv = subprocess.Popen(
+            [str(GDBSERVER), "-p", "61234", "-l", "1", "-d", "-s",
+             "-cp", str(CP_BIN), "-m", "1", "-g"],
+            stdout=lf, stderr=subprocess.STDOUT)
+        time.sleep(5.0)
+        if srv.poll() is not None:
+            bad("gdbserver exited immediately")
+            for line in logp.read_text(errors="replace").splitlines()[-8:]:
+                note(line)
+            return
+        ok("gdbserver listening on :61234")
+
+        try:
+            cmd = [str(GDB), "-batch",
+                   "-ex", "set confirm off", "-ex", "set pagination off",
+                   "-ex", "target extended-remote :61234",
+                   "-ex", "monitor reset",
+                   "-ex", "load",
+                   "-ex", "echo === LOADED ===\\n",
+                   "-ex", "break assert_failed",
+                   "-ex", "break CameraPipeline_Init",
+                   "-ex", "break LCD_init",
+                   "-ex", "continue", "-ex", "echo === STOP 1 ===\\n", "-ex", "bt",
+                   "-ex", "continue", "-ex", "echo === STOP 2 ===\\n", "-ex", "bt",
+                   "-ex", "continue", "-ex", "echo === STOP 3 ===\\n", "-ex", "bt",
+                   str(elf)]
+            p = subprocess.run(cmd, capture_output=True, text=True,
+                               errors="replace", timeout=180)
+            for line in ((p.stdout or "") + (p.stderr or "")).splitlines():
+                if line.strip():
+                    note(line.rstrip())
+        except subprocess.TimeoutExpired:
+            bad("gdb timed out (>180 s)")
+        finally:
+            srv.terminate()
+            subprocess.run(["taskkill", "/F", "/IM", "ST-LINK_gdbserver.exe"],
+                           capture_output=True, text=True)
+
+    print()
+    note("A breakpoint that IS reached means init got that far; the first one never")
+    note("reached brackets the hang. 'Cannot access memory at 0x34000xxx' instead")
+    note("means the debugger cannot touch AXISRAM (N6 dev-mode debug setup issue).")
+
+
 def cmd_all() -> None:
     cmd_sync()
     cmd_build()
@@ -384,7 +456,8 @@ def cmd_all() -> None:
 COMMANDS = {
     "status": cmd_status, "sync": cmd_sync, "build": cmd_build,
     "flash": cmd_flash, "flash-app": cmd_flash_app, "flash-emotion": cmd_flash_emotion,
-    "stock": cmd_stock, "deploy": cmd_deploy, "regs": cmd_regs, "all": cmd_all,
+    "stock": cmd_stock, "deploy": cmd_deploy, "regs": cmd_regs, "gdb": cmd_gdb,
+    "all": cmd_all,
 }
 
 

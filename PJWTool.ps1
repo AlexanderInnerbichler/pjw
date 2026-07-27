@@ -96,6 +96,24 @@ $IDE = Get-ChildItem 'C:\ST' -Directory -ErrorAction SilentlyContinue |
 $PROG = 'STM32_Programmer_CLI'
 $EL   = 'C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin\ExternalLoader\MX66UW1G45G_STM32N6570-DK.stldr'
 
+# CubeIDE's INSTALL FOLDER NAME IS NOT THE VERSION. Updating CubeIDE through its
+# own updater keeps the original folder name (e.g. STM32CubeIDE_1.16.0) while the
+# product is much newer. Always resolve plugin tools by NEWEST directory, never
+# by a hardcoded path.
+$IDE_BASE  = if ($IDE) { Split-Path $IDE -Parent } else { $null }
+function Newest-Plugin ([string]$pattern, [string]$relExe) {
+    if (-not $IDE_BASE) { return $null }
+    $p = Get-ChildItem (Join-Path $IDE_BASE 'plugins') -Directory -ErrorAction SilentlyContinue |
+         Where-Object Name -like $pattern | Sort-Object Name -Descending |
+         ForEach-Object { Join-Path $_.FullName $relExe } |
+         Where-Object { Test-Path $_ } | Select-Object -First 1
+    return $p
+}
+$GDBSERVER = Newest-Plugin '*stlink-gdb-server*' 'tools\bin\ST-LINK_gdbserver.exe'
+$GDB       = Newest-Plugin '*gnu-tools-for-stm32*' 'tools\bin\arm-none-eabi-gdb.exe'
+$OBJCOPY   = Newest-Plugin '*gnu-tools-for-stm32*' 'tools\bin\arm-none-eabi-objcopy.exe'
+$CP_BIN    = 'C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin'
+
 # --- flash map ---------------------------------------------------------------
 $MAP = @(
   @{ name='signed app';       file={ Join-Path $OUT "${PROJNAME}_signed.bin" };                 addr='0x70100000' }
@@ -145,7 +163,17 @@ switch ($Command.ToLower()) {
 
 'status' {
     Head 'tools'
-    if ($IDE) { Ok "CubeIDE: $IDE" } else { Bad 'no STM32CubeIDE found under C:\ST' }
+    if ($IDE) {
+        Ok "CubeIDE exe: $IDE"
+        $ep = Join-Path $IDE_BASE '.eclipseproduct'
+        if (Test-Path $ep) {
+            $v = (Get-Content $ep | Select-String 'version=').Line
+            Note "Eclipse platform $($v -replace 'version=','')  <-- folder name is NOT the version"
+        }
+        function PluginName($exe){ if($exe){ Split-Path (Split-Path (Split-Path (Split-Path $exe -Parent) -Parent) -Parent) -Leaf } else { '?' } }
+        Note "toolchain : $(PluginName $GDB)"
+        Note "gdbserver : $(PluginName $GDBSERVER)"
+    } else { Bad 'no STM32CubeIDE found under C:\ST' }
     $pv = (& $PROG --version 2>&1 | Select-String 'STM32CubeProgrammer v').Line
     if ($pv) { Ok ("CubeProgrammer: " + $pv.Trim()) } else { Bad 'STM32_Programmer_CLI not on PATH' }
     if (Test-Path $VENV_PY) { Ok 'model-zoo venv present' } else { Bad "venv missing: $VENV_PY" }
@@ -305,6 +333,44 @@ switch ($Command.ToLower()) {
     Say ""
     Note 'PC 0x1800xxxx = boot ROM idling (NORMAL in dev mode, means nothing).'
     Note 'PC 0x34xxxxxx = the application is executing from AXISRAM.'
+}
+
+'gdb' {
+    Head 'dev-mode RAM load under GDB (diagnose a hang)'
+    if (-not (Require-DevMode)) { break }
+    if (-not $GDBSERVER) { Bad 'no ST-LINK_gdbserver found'; break }
+    if (-not $GDB)       { Bad 'no arm-none-eabi-gdb found'; break }
+    $elf = Join-Path $OUT "$PROJNAME.elf"
+    if (-not (Test-Path $elf)) { Bad "no ELF - run: PJWTool build"; break }
+    Note "gdbserver: $GDBSERVER"
+
+    Get-Process 'ST-LINK_gdbserver' -ErrorAction SilentlyContinue | Stop-Process -Force -Confirm:$false
+    Start-Sleep -Milliseconds 500
+    $log = 'C:\m\pjw_gdbserver.log'
+    $p = Start-Process -FilePath $GDBSERVER `
+         -ArgumentList '-p','61234','-l','1','-d','-s','-cp',$CP_BIN,'-m','1','-g' `
+         -RedirectStandardOutput $log -WindowStyle Hidden -PassThru
+    Start-Sleep -Seconds 4
+    if ($p.HasExited) {
+        Bad 'gdbserver exited immediately'
+        Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 6 | ForEach-Object { Note $_ }
+        break
+    }
+    Ok 'gdbserver listening on :61234'
+
+    & $GDB -batch -ex 'set confirm off' -ex 'set pagination off' `
+        -ex 'target extended-remote :61234' -ex 'monitor reset' -ex 'load' `
+        -ex 'break assert_failed' -ex 'break CameraPipeline_Init' -ex 'break LCD_init' `
+        -ex 'continue' -ex 'echo === STOP 1 ===`n' -ex 'bt' `
+        -ex 'continue' -ex 'echo === STOP 2 ===`n' -ex 'bt' `
+        -ex 'continue' -ex 'echo === STOP 3 ===`n' -ex 'bt' `
+        $elf 2>&1 | Select-Object -Last 40 | ForEach-Object { Note $_ }
+
+    Get-Process 'ST-LINK_gdbserver' -ErrorAction SilentlyContinue | Stop-Process -Force -Confirm:$false
+    Say ''
+    Note 'A breakpoint that is REACHED means init got that far; the first one that is'
+    Note 'never reached brackets the hang. "Cannot access memory at 0x34000xxx" means'
+    Note 'AXISRAM is not accessible to the debugger (N6 dev-mode debug setup issue).'
 }
 
 'all' {

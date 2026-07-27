@@ -148,8 +148,10 @@ function Require-DevMode {
     return $true
 }
 
-function Invoke-Prog ([string[]]$Args, [string]$What) {
-    $out = & $PROG -c port=SWD mode=HOTPLUG -el "$EL" -hardRst @Args -v 2>&1
+# NOTE: do NOT name the parameter $Args - it collides with PowerShell's automatic
+# $Args variable and the splat expands wrongly ("Wrong verify command use" errors).
+function Invoke-Prog ([string[]]$ProgArgs, [string]$What) {
+    $out = & $PROG -c port=SWD mode=HOTPLUG -el "$EL" -hardRst @ProgArgs -v 2>&1
     $good = $out | Select-String -Pattern 'Download verified successfully'
     $err  = $out | Select-String -Pattern 'Error'
     if ($good) { Ok "$What" ; return $true }
@@ -251,8 +253,8 @@ switch ($Command.ToLower()) {
     foreach ($m in $MAP) {
         $p = & $m.file
         if (-not (Test-Path $p)) { Bad "$($m.name): file missing ($p)"; $allok=$false; continue }
-        $args = if ($m.addr) { @('-w', $p, $m.addr) } else { @('-w', $p) }
-        if (-not (Invoke-Prog $args "$($m.name) -> $(if($m.addr){$m.addr}else{'(address in hex)'})")) { $allok=$false }
+        $pa = if ($m.addr) { @('-w', $p, $m.addr) } else { @('-w', $p) }
+        if (-not (Invoke-Prog $pa "$($m.name) -> $(if($m.addr){$m.addr}else{'(address in hex)'})")) { $allok=$false }
     }
     if ($allok) {
         Say ""

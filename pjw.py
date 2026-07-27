@@ -18,8 +18,8 @@ Commands
                    to replace it.)
     flash-emotion  Emotion network weights -> 0x70400000.
     stock          Flash ST's known-good prebuilt image (hardware bisect).
-    deploy         Model-zoo deploy: regenerates + builds, but flashes ONLY the
-                   signed app (see NOTES). Always follow with `flash`.
+    deploy         Model-zoo deploy: regenerate + build + COMPLETE flash. This is
+                   the exact procedure that worked in June - prefer it.
     regs           Dump core registers (dev mode only).
     gdb            Load the ELF into RAM in dev mode under GDB and bracket where
                    the firmware hangs (breakpoints on assert_failed /
@@ -47,19 +47,32 @@ FLASH MAP (external XSPI2 NOR):
     0x70400000  emotion weights  emotion_data.hex (412 kB)
     0x71380000  ecblob           ModelZoo/ecblob.bin (epoch-controller blobs)
 
-MODEL-ZOO DEPLOY IS PARTIALLY BROKEN (common/stm32ai_local/build.py):
-  --extload is only appended, and the FSBL/ecblob/weights flash steps only run,
-  when serial_number is truthy (lines ~506 and ~527). With no
-  stlink_serial_number the deploy writes ONLY the signed app and still prints
-  "deployment complete". It cannot be fixed via YAML either: config validation
-  coerces 004300403234510E37333934 to "inf" (E37 parses as scientific
-  notation).  => use `deploy` to build, then ALWAYS `flash`.
+MODEL-ZOO DEPLOY (common/stm32ai_local/build.py) - HOW IT ACTUALLY BEHAVES:
+  --extload and the FSBL/ecblob/weights steps are gated on serial_number
+  (lines ~506 and ~527), BUT line ~447 auto-fills it from the connected board:
+      serial_number = found if not serial_number else serial_number
+  so with the board attached the deploy performs a COMPLETE flash (FSBL + signed
+  app + ecblob + weights). This is the procedure that worked in June.
+  An earlier note in this file claimed the deploy only wrote the signed app -
+  that was WRONG and has been retracted. Proof: running the deploy's own flash
+  command without -el fails instantly ("failed to download Sector[0]"), so a
+  working June flash must have used the loader.
+  Note: do NOT set stlink_serial_number in the YAML - config validation coerces
+  004300403234510E37333934 to "inf" (E37 parses as scientific notation), which is
+  worse than leaving it unset and letting auto-detection work.
 
 CUBEIDE'S FOLDER NAME IS NOT ITS VERSION. C:\\ST\\STM32CubeIDE_1.16.0 was updated
 in place through CubeIDE's own updater and is actually much newer (Eclipse
 platform 4.33.0). Tools are therefore resolved by NEWEST plugin directory, never
 by a hardcoded path - the stale path made an earlier GDB attempt use gdbserver
 2.2.100 when 2.2.200 was installed.
+
+NEVER write to external flash without -el/--extload. STM32_Programmer_CLI will
+start the operation and fail mid-sector ("Error: failed to download Sector[0]"),
+which leaves the XSPI flash controller wedged: every subsequent write - even ones
+that worked seconds earlier - then fails with "Error: failed to erase memory".
+RECOVERY: unplug and replug the USB cable (a reset press is not enough), stay in
+dev mode, and retry.
 
 OTHER DEAD ENDS: the app printf()s to USART1 (PE5/PE6) but nothing appears on the
 ST-LINK VCP, so UART silence is not evidence. Dev-mode GDB could not load the app
@@ -352,17 +365,27 @@ def cmd_stock() -> None:
 
 
 def cmd_deploy() -> None:
-    head("model-zoo deploy (build/generate - flashing is PARTIAL!)")
+    """The June procedure: regenerate + build + complete flash, in one step."""
+    head("model-zoo deploy (regenerate + build + COMPLETE flash)")
     if not VENV_PY.exists():
         bad(f"venv missing: {VENV_PY}")
+        return
+    if not require_dev_mode():
+        note("the deploy auto-detects the board's serial number; without a reachable")
+        note("board it cannot flash (and would skip the loader entirely).")
         return
     rc, out = run([VENV_PY, "stm32ai_main.py", "--config-path", "./config_file_examples/",
                    "--config-name", DEPLOY_CFG], cwd=MZ_ROOT / "face_detection")
     for line in out.splitlines():
-        if any(k in line for k in ("results ->", "deployment complete", "Error", "error executing")):
+        if any(k in line for k in ("results ->", "deployment complete", "flashing",
+                                   "Error", "error executing")):
             note(line.strip())
     print()
-    note("REMINDER: the deploy writes ONLY the signed app. Now run:  pjw flash")
+    if "deployment complete" in out:
+        ok("deploy reported completion (FSBL + app + ecblob + weights)")
+        print("  NEXT: boot switch LEFT, power-cycle.")
+    else:
+        bad("deploy did not report completion - check the output above")
 
 
 def cmd_regs() -> None:

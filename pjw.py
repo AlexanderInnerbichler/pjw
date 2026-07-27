@@ -2,87 +2,87 @@
 """
 PJW - "Please Just Work"
 =============================================================================
-One place for every procedure that is KNOWN TO WORK for this project, so the
-working setup never has to be rediscovered.
+Every procedure that is KNOWN TO WORK for this project, with guards so the
+failures we already debugged cannot silently come back.
 
     python tools/pjw.py <command>
 
 Commands
-    status         Tools, board connection, boot mode, sync state, artifacts.
-                   START HERE.
+    doctor         Full health check: tools, board, configs, sync, artifacts,
+                   and IMAGE ALIGNMENT. Run this when anything feels wrong.
+    status         Short version of doctor.
     sync           Copy source-of-record (repo) -> model-zoo build copy.
     build          Headless STM32CubeIDE build of the build copy.
-    flash          FULL four-region flash: app, weights, ecblob, FSBL.
+    deploy         Regenerate + build + COMPLETE flash (the proven path).
+    flash          Four-region flash: app, weights, ecblob, FSBL.
     flash-app      App + weights + ecblob, KEEPING the FSBL already in flash.
-                   (Use when a known-good FSBL is present and you do not want
-                   to replace it.)
     flash-emotion  Emotion network weights -> 0x70400000.
     stock          Flash ST's known-good prebuilt image (hardware bisect).
-    deploy         Model-zoo deploy: regenerate + build + COMPLETE flash. This is
-                   the exact procedure that worked in June - prefer it.
+    check-image    Verify a signed image's payload alignment (default: the
+                   current build output).
     regs           Dump core registers (dev mode only).
-    gdb            Load the ELF into RAM in dev mode under GDB and bracket where
-                   the firmware hangs (breakpoints on assert_failed /
-                   CameraPipeline_Init / LCD_init).
+    gdb            Load the ELF into RAM under GDB and bracket a hang.
     all            sync + build + flash
 
------------------------------------------------------------------------------
+=============================================================================
 NOTES - hard-won facts. Do not re-derive these.
------------------------------------------------------------------------------
-BOOT MODE (one switch on the DK selects it):
-    dev mode        = switch RIGHT -> flashing / debugging
-    boot from flash = switch LEFT  -> running the firmware
-  Always power-cycle (unplug/replug USB) after changing it; after a firmware
-  hang a reset alone may not free the debug port.
+=============================================================================
 
-* In BOOT-FROM-FLASH the SWD port is CLOSED. "Error: Unable to get core ID" is
-  EXPECTED there and does NOT mean the board is broken.
-* In DEV mode the core idles in the boot ROM, so PC = 0x1800xxxx is NORMAL and
-  proves nothing.
+### 1. THE BIG ONE: sign with -align  (cost a full day)
+The STM32N6 FSBL loads the signed payload from offset 0x400.
+STM32_SigningTool_CLI only puts it there when given -align:
+    --align : Align the payload to the 0x400 offset ... only for header v2.3
+              on STM32N6.
+ST's own Makefile and README OMIT this flag. Without it the payload lands at
+0x240, the FSBL reads the middle of the code instead of the vector table, and
+the app NEVER EXECUTES A SINGLE INSTRUCTION - with no error anywhere: valid
+header, verified flash content, byte-identical FSBL, black screen.
 
-FLASH MAP (external XSPI2 NOR):
-    0x70000000  FSBL             FSBL/ai_fsbl.hex (signed, ~62 kB)
+    without -align : payload @0x240  SP=0x34100000 PC=0x3401BF95   dead
+    ST prebuilt    : payload @0x400  SP=0x34100000 PC=0x3401C031   boots
+    with -align    : payload @0x400  SP=0x34100000 PC=0x3401BF95   boots
+
+`doctor` checks that every sign command carries -align AND that the built image
+is actually aligned. `flash`/`deploy` REFUSE to program a misaligned image.
+
+### 2. Boot mode (one switch on the DK)
+    dev mode        = RIGHT -> flashing / debugging
+    boot from flash = LEFT  -> running the firmware
+Always power-cycle after changing it.
+* "Error: Unable to get core ID" in boot-from-flash is EXPECTED, not a fault.
+* In dev mode the core idles in the boot ROM, so PC = 0x1800xxxx means nothing.
+
+### 3. Flash map (external XSPI2 NOR)
+    0x70000000  FSBL             FSBL/ai_fsbl.hex (signed, 62,752 B)
     0x70100000  signed app       <proj>_signed.bin
-    0x70380000  detector weights network_atonbuf.xSPI2.bin
+    0x70380000  detector weights network_atonbuf.xSPI2.bin (or network_data.hex)
     0x70400000  emotion weights  emotion_data.hex (412 kB)
-    0x71380000  ecblob           ModelZoo/ecblob.bin (epoch-controller blobs)
+    0x71380000  ecblob           ModelZoo/ecblob.bin (CubeIDE build only; the
+                                 Makefile build keeps the blobs inside the app)
 
-MODEL-ZOO DEPLOY (common/stm32ai_local/build.py) - HOW IT ACTUALLY BEHAVES:
-  --extload and the FSBL/ecblob/weights steps are gated on serial_number
-  (lines ~506 and ~527), BUT line ~447 auto-fills it from the connected board:
-      serial_number = found if not serial_number else serial_number
-  so with the board attached the deploy performs a COMPLETE flash (FSBL + signed
-  app + ecblob + weights). This is the procedure that worked in June.
-  An earlier note in this file claimed the deploy only wrote the signed app -
-  that was WRONG and has been retracted. Proof: running the deploy's own flash
-  command without -el fails instantly ("failed to download Sector[0]"), so a
-  working June flash must have used the loader.
-  Note: do NOT set stlink_serial_number in the YAML - config validation coerces
-  004300403234510E37333934 to "inf" (E37 parses as scientific notation), which is
-  worse than leaving it unset and letting auto-detection work.
+### 4. NEVER write external flash without -el/--extload
+It fails mid-sector ("failed to download Sector[0]") and WEDGES the flash
+controller: every later write, even ones that worked seconds earlier, then
+fails with "failed to erase memory". Recovery: unplug and replug the USB cable
+(a reset press is not enough). Every write in this tool passes -el.
 
-CUBEIDE'S FOLDER NAME IS NOT ITS VERSION. C:\\ST\\STM32CubeIDE_1.16.0 was updated
-in place through CubeIDE's own updater and is actually much newer (Eclipse
-platform 4.33.0). Tools are therefore resolved by NEWEST plugin directory, never
-by a hardcoded path - the stale path made an earlier GDB attempt use gdbserver
-2.2.100 when 2.2.200 was installed.
+### 5. The model-zoo deploy does a COMPLETE flash
+build.py gates --extload and the FSBL/ecblob/weights steps on serial_number,
+but line ~447 auto-fills it from the connected board, so with the board
+attached everything is flashed. (An earlier note claiming otherwise was wrong.)
+Do NOT set stlink_serial_number in the YAML: config validation coerces
+004300403234510E37333934 to "inf".
 
-NEVER write to external flash without -el/--extload. STM32_Programmer_CLI will
-start the operation and fail mid-sector ("Error: failed to download Sector[0]"),
-which leaves the XSPI flash controller wedged: every subsequent write - even ones
-that worked seconds earlier - then fails with "Error: failed to erase memory".
-RECOVERY: unplug and replug the USB cable (a reset press is not enough), stay in
-dev mode, and retry.
+### 6. Things that are NOT the problem (all measured)
+Power (LD5 green, 3.28 V, JP2=STLK is fine) - the FSBL (byte-identical to ST's)
+- signing header fields - flash content (verified by read-back) - the toolchain
+- CubeIDE's version (folder name lies; it self-updated to Eclipse 4.33).
 
-OTHER DEAD ENDS: the app printf()s to USART1 (PE5/PE6) but nothing appears on the
-ST-LINK VCP, so UART silence is not evidence. Dev-mode GDB could not load the app
-("Cannot access memory at address 0x34000fa4" = AXISRAM1_S @0x34000400).
-STM32_Programmer_CLI -r32 fails with size 0x10 (use 0x20) and read-back is
-board-state flaky; the write-time "Download verified successfully" is
-authoritative.
-
-POWER: LD5 green = 5 V rail OK. JP2 selects the 5 V source and the inputs are NOT
-OR-ed: STLK = CN6/ST-LINK (default), USB1 = CN18 (up to 3 A), 5V_VIN = CN8.
+### 7. Diagnostic limits
+UART on the ST-LINK VCP produces nothing. A bare ST-LINK_gdbserver cannot load
+into secure AXISRAM ("Cannot access memory at 0x34000fa4"). -r32 needs size
+0x20, and read-back is board-state flaky; the write-time "Download verified
+successfully" is authoritative.
 =============================================================================
 """
 from __future__ import annotations
@@ -110,30 +110,31 @@ CP_BIN = Path(r"C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgramme
 PROG = CP_BIN / "STM32_Programmer_CLI.exe"
 EXTLOADER = CP_BIN / "ExternalLoader" / "MX66UW1G45G_STM32N6570-DK.stldr"
 
-# --- colours / output --------------------------------------------------------
-_C = {"g": "\033[32m", "r": "\033[31m", "c": "\033[36m", "d": "\033[90m", "0": "\033[0m"}
+REQUIRED_PAYLOAD_OFFSET = 0x400   # see NOTES §1
+
+# --- output ------------------------------------------------------------------
+_C = {"g": "\033[32m", "r": "\033[31m", "y": "\033[33m", "c": "\033[36m",
+      "d": "\033[90m", "0": "\033[0m"}
+
+_problems: list[str] = []
 
 
-def head(m: str) -> None:
-    print(f"\n{_C['c']}=== {m} ==={_C['0']}")
+def head(m): print(f"\n{_C['c']}=== {m} ==={_C['0']}")
+def ok(m):   print(f"  {_C['g']}[ OK ]{_C['0']} {m}")
+def warn(m): print(f"  {_C['y']}[WARN]{_C['0']} {m}")
+def note(m): print(f"  {_C['d']}[info] {m}{_C['0']}")
 
 
-def ok(m: str) -> None:
-    print(f"  {_C['g']}[ OK ]{_C['0']} {m}")
-
-
-def bad(m: str) -> None:
+def bad(m, fix: str | None = None):
     print(f"  {_C['r']}[FAIL]{_C['0']} {m}")
-
-
-def note(m: str) -> None:
-    print(f"  {_C['d']}[info] {m}{_C['0']}")
+    if fix:
+        print(f"         {_C['y']}FIX:{_C['0']} {fix}")
+    _problems.append(m)
 
 
 # --- CubeIDE / plugin discovery (NEWEST wins - never hardcode) ---------------
 def find_cubeide() -> Path | None:
-    roots = sorted(Path(r"C:\ST").glob("STM32CubeIDE*"), reverse=True)
-    for r in roots:
+    for r in sorted(Path(r"C:\ST").glob("STM32CubeIDE*"), reverse=True):
         exe = r / "STM32CubeIDE" / "stm32cubeide.exe"
         if exe.exists():
             return exe
@@ -159,10 +160,13 @@ GDBSERVER = newest_plugin("*stlink-gdb-server*", r"tools\bin\ST-LINK_gdbserver.e
 
 
 # --- flash map ---------------------------------------------------------------
+def signed_app() -> Path:
+    return OUT / f"{PROJNAME}_signed.bin"
+
+
 def flash_map() -> list[tuple[str, Path, str | None]]:
-    """(label, file, address or None when the address is inside the hex)."""
     return [
-        ("signed app", OUT / f"{PROJNAME}_signed.bin", "0x70100000"),
+        ("signed app", signed_app(), "0x70100000"),
         ("detector weights", BUILDCOPY / "Model" / "STM32N6570-DK" / "network_atonbuf.xSPI2.bin", "0x70380000"),
         ("ecblob", OUT / "ecblob.bin", "0x71380000"),
         ("FSBL", BUILDCOPY / "FSBL" / "ai_fsbl.hex", None),
@@ -176,16 +180,24 @@ SYNC_FILES = [
     r"Application\STM32N6570-DK\STM32CubeIDE\.cproject",
 ]
 
+# files that must carry -align in their sign command (NOTES §1)
+SIGN_CONFIG_FILES = [
+    r"Application\STM32N6570-DK\Makefile",
+    r"Application\NUCLEO-N657X0-Q\Makefile",
+    r"stmaic_STM32N6570-DK.conf",
+    r"stmaic_NUCLEO-N657X0-Q.conf",
+]
+
 
 # --- helpers -----------------------------------------------------------------
-def run(cmd: list[str], cwd: Path | None = None) -> tuple[int, str]:
+def run(cmd, cwd: Path | None = None, timeout: int | None = None):
     p = subprocess.run([str(c) for c in cmd], cwd=str(cwd) if cwd else None,
-                       capture_output=True, text=True, errors="replace")
+                       capture_output=True, text=True, errors="replace",
+                       timeout=timeout)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
 def dev_mode() -> str | None:
-    """Return the Device ID if the core is reachable (dev mode), else None."""
     _, out = run([PROG, "-c", "port=SWD", "mode=HOTPLUG"])
     m = re.search(r"Device ID\s*:\s*(0x\w+)", out)
     return m.group(1) if m else None
@@ -196,19 +208,97 @@ def require_dev_mode() -> bool:
     if did:
         ok(f"core reachable (Device ID {did}) - dev mode")
         return True
-    bad("cannot reach the core")
-    print()
-    print("  FIX: set the boot switch to the RIGHT (dev mode), then UNPLUG and")
-    print("       REPLUG the USB cable, then re-run.")
-    print("  (In boot-from-flash the debug port is closed - that is normal.)")
+    bad("cannot reach the core",
+        "boot switch RIGHT (dev mode), then UNPLUG and REPLUG the USB cable")
+    note("in boot-from-flash the debug port is closed - that is normal")
     return False
+
+
+# ---- GUARD: payload alignment (NOTES §1) ------------------------------------
+def payload_offset(path: Path) -> int | None:
+    """Offset of the vector table: first place where two consecutive words both
+    look like 0x34xxxxxx (initial SP + reset vector in AXISRAM)."""
+    try:
+        b = path.read_bytes()
+    except OSError:
+        return None
+    def w(o):
+        return int.from_bytes(b[o:o + 4], "little") if o + 4 <= len(b) else 0
+    for o in range(0, min(0x1000, len(b) - 8), 4):
+        if (w(o) >> 24) == 0x34 and (w(o + 4) >> 24) == 0x34:
+            return o
+    return None
+
+
+def check_image(path: Path, verbose: bool = True) -> bool:
+    """True if the signed image payload is at 0x400. Guards every flash."""
+    if not path.exists():
+        if verbose:
+            bad(f"image missing: {path}", "run: pjw build   (or pjw deploy)")
+        return False
+    off = payload_offset(path)
+    if off is None:
+        if verbose:
+            bad(f"{path.name}: no vector table found - is this a signed image?")
+        return False
+    if off == REQUIRED_PAYLOAD_OFFSET:
+        if verbose:
+            b = path.read_bytes()
+            sp = int.from_bytes(b[off:off + 4], "little")
+            pc = int.from_bytes(b[off + 4:off + 8], "little")
+            ok(f"{path.name}: payload @0x{off:X} (SP=0x{sp:08X} PC=0x{pc:08X})")
+        return True
+    if verbose:
+        bad(f"{path.name}: payload @0x{off:X}, MUST be 0x400 - image will NOT boot",
+            "the sign command is missing -align (see NOTES 1); run: pjw doctor")
+    return False
+
+
+def check_sign_configs(verbose: bool = True) -> bool:
+    """Every sign command in the build copy must pass -align."""
+    all_ok = True
+    for rel in SIGN_CONFIG_FILES:
+        f = BUILDCOPY / rel
+        if not f.exists():
+            continue
+        txt = f.read_text(errors="replace")
+        cmds = [ln for ln in txt.splitlines()
+                if ("ssbl" in ln and "-hv" in ln and "SigningTool" in ln
+                    or ("ssbl" in ln and "-hv" in ln and "signer" in ln)
+                    or ("ssbl" in ln and "-hv" in ln and "SIGNER" in ln))]
+        for ln in cmds:
+            if "-align" not in ln:
+                all_ok = False
+                if verbose:
+                    bad(f"{rel}: sign command WITHOUT -align",
+                        "run: pjw doctor --fix   (or add -align before -o)")
+        if cmds and all_ok and verbose:
+            ok(f"{rel}: sign command has -align ({len(cmds)} cmd)")
+    return all_ok
+
+
+def fix_sign_configs() -> int:
+    """Insert -align into every sign command that lacks it. Returns count."""
+    n = 0
+    for rel in SIGN_CONFIG_FILES:
+        f = BUILDCOPY / rel
+        if not f.exists():
+            continue
+        txt = f.read_text(errors="replace")
+        new = txt.replace("-hv 2.3 -o", "-hv 2.3 -align -o")
+        if new != txt:
+            f.write_text(new, errors="replace")
+            n += txt.count("-hv 2.3 -o")
+            ok(f"patched {rel}")
+    return n
 
 
 def prog_write(file: Path, addr: str | None, label: str) -> bool:
     if not file.exists():
         bad(f"{label}: file missing ({file})")
         return False
-    cmd = [PROG, "-c", "port=SWD", "mode=HOTPLUG", "-el", EXTLOADER, "-hardRst", "-w", file]
+    cmd = [PROG, "-c", "port=SWD", "mode=HOTPLUG", "-el", EXTLOADER, "-hardRst",
+           "-w", file]          # -el ALWAYS - see NOTES 4
     if addr:
         cmd.append(addr)
     cmd.append("-v")
@@ -220,24 +310,25 @@ def prog_write(file: Path, addr: str | None, label: str) -> bool:
     for line in out.splitlines():
         if "Error" in line:
             note(line.strip())
+    if "failed to erase memory" in out:
+        note("flash controller may be wedged - UNPLUG and REPLUG the USB cable")
     return False
 
 
 # --- commands ----------------------------------------------------------------
-def cmd_status() -> None:
+def _check_tools():
     head("tools")
     if IDE:
-        ok(f"CubeIDE exe: {IDE}")
+        ok(f"CubeIDE: {IDE}")
         ep = IDE_BASE / ".eclipseproduct"
         if ep.exists():
             for line in ep.read_text().splitlines():
                 if line.startswith("version="):
-                    note(f"Eclipse platform {line.split('=')[1]}  <-- folder name is NOT the version")
+                    note(f"Eclipse platform {line.split('=')[1]}  (folder name is NOT the version)")
         note(f"toolchain : {GDB.parents[2].name if GDB else '?'}")
         note(f"gdbserver : {GDBSERVER.parents[2].name if GDBSERVER else '?'}")
     else:
-        bad(r"no STM32CubeIDE found under C:\ST")
-
+        bad(r"no STM32CubeIDE under C:\ST", "install STM32CubeIDE")
     if PROG.exists():
         _, out = run([PROG, "--version"])
         m = re.search(r"STM32CubeProgrammer v[\d.]+", out)
@@ -247,6 +338,8 @@ def cmd_status() -> None:
     ok("model-zoo venv present") if VENV_PY.exists() else bad(f"venv missing: {VENV_PY}")
     ok("external loader present") if EXTLOADER.exists() else bad(f"loader missing: {EXTLOADER}")
 
+
+def _check_board():
     head("board")
     did = dev_mode()
     if did:
@@ -255,34 +348,66 @@ def cmd_status() -> None:
         note("core NOT reachable => BOOT-FROM-FLASH (normal while running) or unpowered")
     _, out = run([PROG, "-l"])
     for line in out.splitlines():
-        if "Board Name" in line or "ST-LINK SN" in line:
+        if "Board Name" in line:
             note(line.strip())
-            if "Board Name" in line:
-                break
+            break
 
+
+def _check_sync():
     head("source of record vs build copy")
-    for rel in SYNC_FILES[:1] + SYNC_FILES[2:]:
+    for rel in SYNC_FILES:
         a, b = VEND / rel, BUILDCOPY / rel
+        if not a.exists():
+            continue
         if not b.exists():
-            bad(f"{rel} missing in build copy")
-        elif a.exists() and a.read_bytes() == b.read_bytes():
+            bad(f"{rel} missing in build copy", "run: pjw sync")
+        elif a.read_bytes() == b.read_bytes():
             ok(f"{rel} in sync")
         else:
-            bad(f"{rel} DIFFERS -> run: pjw sync")
+            warn(f"{rel} DIFFERS (fine if you are testing another revision)")
+            note("run: pjw sync   to push the repo version into the build copy")
     msm = BUILDCOPY / "MiniSlotMachine" / "Src" / "minislotmachine.c"
-    ok("MiniSlotMachine present in build copy") if msm.exists() else bad("MiniSlotMachine missing -> pjw sync")
+    ok("MiniSlotMachine present") if msm.exists() else bad("MiniSlotMachine missing", "pjw sync")
+
+
+def cmd_doctor(fix: bool = False):
+    _problems.clear()
+    _check_tools()
+
+    head("sign configuration (-align)  <-- the big one")
+    if fix:
+        n = fix_sign_configs()
+        note(f"patched {n} sign command(s)" if n else "nothing to patch")
+    if check_sign_configs():
+        ok("all sign commands carry -align")
+
+    head("built image alignment")
+    check_image(signed_app())
+
+    _check_board()
+    _check_sync()
 
     head("build artifacts")
-    for label, f, _addr in flash_map():
+    for label, f, _a in flash_map():
         if f.exists():
             ok(f"{label:<17} {f.stat().st_size/1024:8.1f} KB  {f.name}")
         else:
-            bad(f"{label} MISSING -> run: pjw build   ({f})")
+            bad(f"{label} MISSING", "run: pjw build")
     em = VEND / "Model" / "STM32N6570-DK" / "emotion_data.hex"
-    ok("emotion weights hex present") if em.exists() else bad(f"emotion weights hex missing: {em}")
+    ok("emotion weights hex present") if em.exists() else bad(f"missing {em}")
+
+    head("summary")
+    if _problems:
+        bad(f"{len(_problems)} problem(s) found - see FIX hints above")
+    else:
+        ok("everything checks out")
 
 
-def cmd_sync() -> None:
+def cmd_status():
+    cmd_doctor(fix=False)
+
+
+def cmd_sync():
     head("sync source-of-record -> build copy")
     for rel in SYNC_FILES:
         a, b = VEND / rel, BUILDCOPY / rel
@@ -303,92 +428,126 @@ def cmd_sync() -> None:
         if (mdir / name).exists():
             shutil.copy2(mdir / name, BUILDCOPY / "Model" / "STM32N6570-DK" / name)
     ok("emotion network files")
+    # keep the build copy's sign commands correct even after a git checkout there
+    if not check_sign_configs(verbose=False):
+        warn("build copy sign commands lost -align - repatching")
+        fix_sign_configs()
     note("deletions are NOT propagated - remove stale files in the build copy by hand")
 
 
-def cmd_build() -> None:
+def cmd_build():
     head("headless CubeIDE build")
     if not IDE:
         bad("no CubeIDE found")
         return
+    if not check_sign_configs(verbose=False):
+        warn("sign commands missing -align - patching before build")
+        fix_sign_configs()
     note(f"using {IDE}")
     WS.mkdir(parents=True, exist_ok=True)
-    rc, out = run([IDE, "--launcher.suppressErrors", "-nosplash",
-                   "-application", "org.eclipse.cdt.managedbuilder.core.headlessbuild",
-                   "-data", WS, "-import", PROJ, "-cleanBuild", f"{PROJNAME}/ModelZoo"])
+    _, out = run([IDE, "--launcher.suppressErrors", "-nosplash",
+                  "-application", "org.eclipse.cdt.managedbuilder.core.headlessbuild",
+                  "-data", WS, "-import", PROJ, "-cleanBuild", f"{PROJNAME}/ModelZoo"])
     for line in out.splitlines():
         if "Build Finished" in line or "error:" in line or "undefined reference" in line:
             note(line.strip())
     elf = OUT / f"{PROJNAME}.elf"
-    ok(f"ELF built ({elf.stat().st_size/1024:.1f} KB)") if elf.exists() else bad("no ELF produced")
+    if elf.exists():
+        ok(f"ELF built ({elf.stat().st_size/1024:.1f} KB)")
+    else:
+        bad("no ELF produced")
 
 
-def _flash(entries, title: str) -> None:
+def _flash(entries, title: str):
     head(title)
     if not require_dev_mode():
         return
-    all_ok = all(prog_write(f, a, label) for label, f, a in entries)
+    # GUARD: never program a misaligned image (NOTES 1)
+    if any(lbl == "signed app" for lbl, _f, _a in entries):
+        if not check_image(signed_app()):
+            bad("refusing to flash - the image would not boot")
+            return
+    all_ok = all(prog_write(f, a, lbl) for lbl, f, a in entries)
     print()
     if all_ok:
         ok("all regions verified")
-        print("  NEXT: boot switch LEFT, power-cycle, and the app should run.")
+        print("  NEXT: boot switch LEFT, power-cycle.")
     else:
         bad("at least one region failed - do NOT expect the board to boot")
 
 
-def cmd_flash() -> None:
+def cmd_flash():
     _flash(flash_map(), "FULL four-region flash (app, weights, ecblob, FSBL)")
 
 
-def cmd_flash_app() -> None:
-    entries = [e for e in flash_map() if e[0] != "FSBL"]
-    note("keeping the FSBL currently in flash (not overwriting it)")
-    _flash(entries, "flash app + weights + ecblob (FSBL untouched)")
+def cmd_flash_app():
+    note("keeping the FSBL currently in flash")
+    _flash([e for e in flash_map() if e[0] != "FSBL"],
+           "flash app + weights + ecblob (FSBL untouched)")
 
 
-def cmd_flash_emotion() -> None:
+def cmd_flash_emotion():
     head("flash emotion weights @0x70400000")
     if not require_dev_mode():
         return
     prog_write(VEND / "Model" / "STM32N6570-DK" / "emotion_data.hex", None,
-               "emotion weights (address baked into hex = 0x70400000)")
+               "emotion weights (address baked into hex)")
 
 
-def cmd_stock() -> None:
+def cmd_stock():
     head("flash ST's known-good prebuilt image (hardware bisect)")
     if not require_dev_mode():
         return
     note("self-contained (FSBL + app + detector weights); does NOT touch 0x70400000")
-    if prog_write(VEND / "Binary" / "STM32N6570-DK" / f"{PROJNAME}.hex", None, "ST prebuilt image"):
+    if prog_write(VEND / "Binary" / "STM32N6570-DK" / f"{PROJNAME}.hex", None,
+                  "ST prebuilt image"):
         print("  NEXT: switch LEFT + power-cycle. Face detection appearing means the")
-        print("        BOARD is fine and any failure of our build is software/toolchain.")
+        print("        BOARD is fine and any failure of our build is software-side.")
 
 
-def cmd_deploy() -> None:
-    """The June procedure: regenerate + build + complete flash, in one step."""
+def cmd_deploy():
+    """The proven path: regenerate + build + complete flash."""
     head("model-zoo deploy (regenerate + build + COMPLETE flash)")
     if not VENV_PY.exists():
         bad(f"venv missing: {VENV_PY}")
         return
     if not require_dev_mode():
-        note("the deploy auto-detects the board's serial number; without a reachable")
-        note("board it cannot flash (and would skip the loader entirely).")
+        note("the deploy auto-detects the board's serial number; with no board")
+        note("reachable it cannot flash properly")
         return
-    rc, out = run([VENV_PY, "stm32ai_main.py", "--config-path", "./config_file_examples/",
-                   "--config-name", DEPLOY_CFG], cwd=MZ_ROOT / "face_detection")
+    # GUARD: the deploy signs the image itself - make sure it will use -align
+    if not check_sign_configs(verbose=False):
+        warn("build copy sign command is missing -align - patching first (NOTES 1)")
+        fix_sign_configs()
+    _, out = run([VENV_PY, "stm32ai_main.py", "--config-path", "./config_file_examples/",
+                  "--config-name", DEPLOY_CFG], cwd=MZ_ROOT / "face_detection")
     for line in out.splitlines():
         if any(k in line for k in ("results ->", "deployment complete", "flashing",
-                                   "Error", "error executing")):
+                                   "Error", "error executing", "failed to erase")):
             note(line.strip())
     print()
     if "deployment complete" in out:
         ok("deploy reported completion (FSBL + app + ecblob + weights)")
+        # verify what actually got signed/flashed
+        check_image(signed_app())
         print("  NEXT: boot switch LEFT, power-cycle.")
     else:
-        bad("deploy did not report completion - check the output above")
+        bad("deploy did NOT complete - see the output above")
+        if "failed to erase" in out:
+            note("flash controller wedged - UNPLUG and REPLUG the USB cable, then retry")
 
 
-def cmd_regs() -> None:
+def cmd_check_image():
+    head("signed image alignment check")
+    target = Path(sys.argv[2]) if len(sys.argv) > 2 else signed_app()
+    note(f"checking {target}")
+    if check_image(target):
+        ok("image will boot (payload at 0x400)")
+    else:
+        note("payload MUST start at 0x400; if it is 0x240 the sign command lacks -align")
+
+
+def cmd_regs():
     head("core registers (dev mode only)")
     if not require_dev_mode():
         return
@@ -401,35 +560,26 @@ def cmd_regs() -> None:
     note("PC 0x34xxxxxx = the application is executing from AXISRAM")
 
 
-def cmd_gdb() -> None:
-    """Load the app into RAM in dev mode and bracket where it hangs."""
+def cmd_gdb():
     head("dev-mode RAM load under GDB (locate a hang)")
     if not require_dev_mode():
         return
-    if not GDBSERVER:
-        bad("no ST-LINK_gdbserver found")
-        return
-    if not GDB:
-        bad("no arm-none-eabi-gdb found")
+    if not GDBSERVER or not GDB:
+        bad("gdb / gdbserver not found under the CubeIDE plugins")
         return
     elf = OUT / f"{PROJNAME}.elf"
     if not elf.exists():
         bad("no ELF - run: pjw build")
         return
     note(f"gdbserver: {GDBSERVER.parents[2].name}")
-
-    # a stale server holds port 61234 and makes gdb time out
-    subprocess.run(["taskkill", "/F", "/IM", "ST-LINK_gdbserver.exe"],
-                   capture_output=True, text=True)
+    subprocess.run(["taskkill", "/F", "/IM", "ST-LINK_gdbserver.exe"], capture_output=True)
     time.sleep(1.0)
-
     logp = Path(r"C:\m\pjw_gdbserver.log")
     logp.parent.mkdir(parents=True, exist_ok=True)
     with logp.open("w") as lf:
-        srv = subprocess.Popen(
-            [str(GDBSERVER), "-p", "61234", "-l", "1", "-d", "-s",
-             "-cp", str(CP_BIN), "-m", "1", "-g"],
-            stdout=lf, stderr=subprocess.STDOUT)
+        srv = subprocess.Popen([str(GDBSERVER), "-p", "61234", "-l", "1", "-d", "-s",
+                                "-cp", str(CP_BIN), "-m", "1", "-g"],
+                               stdout=lf, stderr=subprocess.STDOUT)
         time.sleep(5.0)
         if srv.poll() is not None:
             bad("gdbserver exited immediately")
@@ -437,50 +587,40 @@ def cmd_gdb() -> None:
                 note(line)
             return
         ok("gdbserver listening on :61234")
-
         try:
-            cmd = [str(GDB), "-batch",
-                   "-ex", "set confirm off", "-ex", "set pagination off",
-                   "-ex", "target extended-remote :61234",
-                   "-ex", "monitor reset",
-                   "-ex", "load",
-                   "-ex", "echo === LOADED ===\\n",
-                   "-ex", "break assert_failed",
-                   "-ex", "break CameraPipeline_Init",
-                   "-ex", "break LCD_init",
-                   "-ex", "continue", "-ex", "echo === STOP 1 ===\\n", "-ex", "bt",
-                   "-ex", "continue", "-ex", "echo === STOP 2 ===\\n", "-ex", "bt",
-                   "-ex", "continue", "-ex", "echo === STOP 3 ===\\n", "-ex", "bt",
-                   str(elf)]
-            p = subprocess.run(cmd, capture_output=True, text=True,
-                               errors="replace", timeout=180)
+            p = subprocess.run(
+                [str(GDB), "-batch", "-ex", "set confirm off", "-ex", "set pagination off",
+                 "-ex", "target extended-remote :61234", "-ex", "monitor reset", "-ex", "load",
+                 "-ex", "break assert_failed", "-ex", "break CameraPipeline_Init",
+                 "-ex", "break LCD_init",
+                 "-ex", "continue", "-ex", "bt",
+                 "-ex", "continue", "-ex", "bt", str(elf)],
+                capture_output=True, text=True, errors="replace", timeout=180)
             for line in ((p.stdout or "") + (p.stderr or "")).splitlines():
                 if line.strip():
                     note(line.rstrip())
         except subprocess.TimeoutExpired:
-            bad("gdb timed out (>180 s)")
+            bad("gdb timed out")
         finally:
             srv.terminate()
-            subprocess.run(["taskkill", "/F", "/IM", "ST-LINK_gdbserver.exe"],
-                           capture_output=True, text=True)
-
+            subprocess.run(["taskkill", "/F", "/IM", "ST-LINK_gdbserver.exe"], capture_output=True)
     print()
-    note("A breakpoint that IS reached means init got that far; the first one never")
-    note("reached brackets the hang. 'Cannot access memory at 0x34000xxx' instead")
-    note("means the debugger cannot touch AXISRAM (N6 dev-mode debug setup issue).")
+    note("NOTE: a bare gdbserver cannot load into secure AXISRAM on this target;")
+    note("use the CubeIDE GUI debugger instead (Debug As -> STM32 C/C++ Application).")
 
 
-def cmd_all() -> None:
+def cmd_all():
     cmd_sync()
     cmd_build()
     cmd_flash()
 
 
 COMMANDS = {
-    "status": cmd_status, "sync": cmd_sync, "build": cmd_build,
+    "doctor": lambda: cmd_doctor("--fix" in sys.argv),
+    "status": cmd_status, "sync": cmd_sync, "build": cmd_build, "deploy": cmd_deploy,
     "flash": cmd_flash, "flash-app": cmd_flash_app, "flash-emotion": cmd_flash_emotion,
-    "stock": cmd_stock, "deploy": cmd_deploy, "regs": cmd_regs, "gdb": cmd_gdb,
-    "all": cmd_all,
+    "stock": cmd_stock, "check-image": cmd_check_image, "regs": cmd_regs,
+    "gdb": cmd_gdb, "all": cmd_all,
 }
 
 
@@ -491,11 +631,10 @@ def main() -> int:
         return 0
     fn = COMMANDS.get(cmd)
     if not fn:
-        print(f"unknown command: {cmd}\n")
-        print("commands: " + ", ".join(COMMANDS))
+        print(f"unknown command: {cmd}\n\ncommands: " + ", ".join(COMMANDS))
         return 2
     fn()
-    return 0
+    return 1 if _problems else 0
 
 
 if __name__ == "__main__":

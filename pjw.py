@@ -15,6 +15,7 @@ Commands
     build          Headless STM32CubeIDE build of the build copy, followed by
                    the post-build steps (ecblob + sign) - see NOTES 8.
     sign           Post-build only: extract the ecblob and sign with -align.
+    assets         Convert assets/symbols/*.png into the reel sprite arrays.
     deploy         Regenerate + build + COMPLETE flash (the proven path).
     flash          Four-region flash: app, weights, ecblob, FSBL.
     flash-app      App + weights + ecblob, KEEPING the FSBL already in flash.
@@ -495,6 +496,18 @@ def cmd_build():
     cmd_sign()
 
 
+def cmd_assets():
+    head("reel artwork -> ARGB4444 C arrays")
+    script = REPO / "tools" / "mkassets.py"
+    if not VENV_PY.exists():
+        bad(f"venv missing: {VENV_PY}", "Pillow lives in the model-zoo venv")
+        return
+    rc, out = run([VENV_PY, script] + sys.argv[2:])
+    print(out.rstrip())
+    if rc != 0:
+        bad("asset conversion failed")
+
+
 def cmd_sign():
     """stmaic's post-build steps (NOTES 8). The CubeIDE build stops at the ELF;
     without these the flash commands would program the previous deploy's image."""
@@ -777,7 +790,7 @@ def cmd_all():
 COMMANDS = {
     "doctor": lambda: cmd_doctor("--fix" in sys.argv),
     "status": cmd_status, "sync": cmd_sync, "build": cmd_build, "sign": cmd_sign,
-    "deploy": cmd_deploy,
+    "assets": cmd_assets, "deploy": cmd_deploy,
     "flash": cmd_flash, "flash-app": cmd_flash_app, "flash-emotion": cmd_flash_emotion,
     "stock": cmd_stock, "check-image": cmd_check_image, "regs": cmd_regs,
     "gdb": cmd_gdb, "capture": cmd_capture, "all": cmd_all,

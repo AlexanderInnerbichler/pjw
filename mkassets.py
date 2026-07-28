@@ -78,7 +78,7 @@ SYMBOLS = ["cherry", "grape", "bell", "bar", "seven"]
 EXTS = (".png", ".webp", ".gif", ".jpg", ".jpeg", ".bmp")
 
 DEFAULT_SIZE = 128
-MAX_TOTAL_KB = 300
+MAX_TOTAL_KB = 400
 
 RING_RGB = (212, 175, 55)      # COL_GOLD from msm_slot.c
 WINDOW_RGB = (18, 18, 28)      # COL_WINDOW, for the preview only

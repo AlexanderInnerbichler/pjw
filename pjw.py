@@ -12,7 +12,9 @@ Commands
                    and IMAGE ALIGNMENT. Run this when anything feels wrong.
     status         Short version of doctor.
     sync           Copy source-of-record (repo) -> model-zoo build copy.
-    build          Headless STM32CubeIDE build of the build copy.
+    build          Headless STM32CubeIDE build of the build copy, followed by
+                   the post-build steps (ecblob + sign) - see NOTES 8.
+    sign           Post-build only: extract the ecblob and sign with -align.
     deploy         Regenerate + build + COMPLETE flash (the proven path).
     flash          Four-region flash: app, weights, ecblob, FSBL.
     flash-app      App + weights + ecblob, KEEPING the FSBL already in flash.
@@ -87,6 +89,16 @@ UART on the ST-LINK VCP produces nothing. A bare ST-LINK_gdbserver cannot load
 into secure AXISRAM ("Cannot access memory at 0x34000fa4"). -r32 needs size
 0x20, and read-back is board-state flaky; the write-time "Download verified
 successfully" is authoritative.
+
+### 8. The CubeIDE build does NOT sign - `build` has to finish the job
+The headless build only produces the ELF. Signing, and splitting the ecblob out
+of it, are stmaic's post-build steps (extract_ecblob_cmd / make_binary_cmd /
+sign_cmd in stmaic_STM32N6570-DK.conf), so they run in `deploy` but not in
+`build`. Without them `flash-app` happily programs whatever _signed.bin was left
+over from the last deploy - a stale image that verifies fine and boots fine, and
+looks exactly like "my code change did nothing". `build` now runs the three
+post-build steps itself, and `flash`/`flash-app` refuse to program a
+_signed.bin that is older than the ELF.
 =============================================================================
 """
 from __future__ import annotations
@@ -112,6 +124,7 @@ DEPLOY_CFG = "deployment_fd_n6_blazeface.yaml"
 
 CP_BIN = Path(r"C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin")
 PROG = CP_BIN / "STM32_Programmer_CLI.exe"
+SIGNER = CP_BIN / "STM32_SigningTool_CLI.exe"
 EXTLOADER = CP_BIN / "ExternalLoader" / "MX66UW1G45G_STM32N6570-DK.stldr"
 
 REQUIRED_PAYLOAD_OFFSET = 0x400   # see NOTES §1
@@ -161,6 +174,7 @@ def newest_plugin(pattern: str, rel: str) -> Path | None:
 
 GDB = newest_plugin("*gnu-tools-for-stm32*", r"tools\bin\arm-none-eabi-gdb.exe")
 GDBSERVER = newest_plugin("*stlink-gdb-server*", r"tools\bin\ST-LINK_gdbserver.exe")
+OBJCOPY = newest_plugin("*gnu-tools-for-stm32*", r"tools\bin\arm-none-eabi-objcopy.exe")
 
 
 # --- flash map ---------------------------------------------------------------
@@ -255,6 +269,23 @@ def check_image(path: Path, verbose: bool = True) -> bool:
     if verbose:
         bad(f"{path.name}: payload @0x{off:X}, MUST be 0x400 - image will NOT boot",
             "the sign command is missing -align (see NOTES 1); run: pjw doctor")
+    return False
+
+
+def check_image_fresh(verbose: bool = True) -> bool:
+    """True if the signed image is at least as new as the ELF it should come
+    from. The CubeIDE build stops at the ELF, so a rebuild leaves the previous
+    deploy's _signed.bin in place and flashing it looks like a code change that
+    did nothing (NOTES 8)."""
+    elf, sbin = OUT / f"{PROJNAME}.elf", signed_app()
+    if not elf.exists() or not sbin.exists():
+        return True                      # check_image already reports the gap
+    age = elf.stat().st_mtime - sbin.stat().st_mtime
+    if age <= 1.0:
+        return True
+    if verbose:
+        bad(f"{sbin.name} is {age/60:.0f} min OLDER than the ELF - it is a stale image",
+            "run: pjw sign   (see NOTES 8)")
     return False
 
 
@@ -385,8 +416,9 @@ def cmd_doctor(fix: bool = False):
     if check_sign_configs():
         ok("all sign commands carry -align")
 
-    head("built image alignment")
-    check_image(signed_app())
+    head("built image alignment + freshness")
+    if check_image(signed_app()) and check_image_fresh():
+        ok("signed image is not older than the ELF")
 
     _check_board()
     _check_sync()
@@ -456,10 +488,44 @@ def cmd_build():
         if "Build Finished" in line or "error:" in line or "undefined reference" in line:
             note(line.strip())
     elf = OUT / f"{PROJNAME}.elf"
-    if elf.exists():
-        ok(f"ELF built ({elf.stat().st_size/1024:.1f} KB)")
-    else:
+    if not elf.exists():
         bad("no ELF produced")
+        return
+    ok(f"ELF built ({elf.stat().st_size/1024:.1f} KB)")
+    cmd_sign()
+
+
+def cmd_sign():
+    """stmaic's post-build steps (NOTES 8). The CubeIDE build stops at the ELF;
+    without these the flash commands would program the previous deploy's image."""
+    head("post-build: ecblob + sign (-align)")
+    elf = OUT / f"{PROJNAME}.elf"
+    noec = OUT / f"{PROJNAME}_noecblob.bin"
+    if not elf.exists():
+        bad("no ELF to sign - run: pjw build")
+        return
+    for tool, what in ((OBJCOPY, "arm-none-eabi-objcopy"), (SIGNER, "STM32_SigningTool_CLI")):
+        if not tool or not Path(tool).exists():
+            bad(f"{what} not found")
+            return
+
+    steps = [
+        ([OBJCOPY, "--dump-section", f".flash_section={OUT / 'ecblob.bin'}", elf],
+         "ecblob extracted"),
+        ([OBJCOPY, "-O", "binary", "--remove-section=.flash_section", elf, noec],
+         "raw binary without the ecblob"),
+        # -align is NOT optional - NOTES 1
+        ([SIGNER, "-s", "-bin", noec, "-nk", "-t", "ssbl", "-hv", "2.3", "-align",
+          "-o", signed_app()], "signed with -align"),
+    ]
+    for cmd, label in steps:
+        rc, out = run(cmd, cwd=PROJ)
+        if rc != 0:
+            bad(f"{label}: failed", out.strip().splitlines()[-1] if out.strip() else None)
+            return
+        ok(label)
+
+    check_image(signed_app())
 
 
 def _flash(entries, title: str):
@@ -470,6 +536,10 @@ def _flash(entries, title: str):
     if any(lbl == "signed app" for lbl, _f, _a in entries):
         if not check_image(signed_app()):
             bad("refusing to flash - the image would not boot")
+            return
+        # GUARD: never program last deploy's image after a rebuild (NOTES 8)
+        if not check_image_fresh():
+            bad("refusing to flash - you would not be flashing what you built")
             return
     all_ok = all(prog_write(f, a, lbl) for lbl, f, a in entries)
     print()
@@ -706,7 +776,8 @@ def cmd_all():
 
 COMMANDS = {
     "doctor": lambda: cmd_doctor("--fix" in sys.argv),
-    "status": cmd_status, "sync": cmd_sync, "build": cmd_build, "deploy": cmd_deploy,
+    "status": cmd_status, "sync": cmd_sync, "build": cmd_build, "sign": cmd_sign,
+    "deploy": cmd_deploy,
     "flash": cmd_flash, "flash-app": cmd_flash_app, "flash-emotion": cmd_flash_emotion,
     "stock": cmd_stock, "check-image": cmd_check_image, "regs": cmd_regs,
     "gdb": cmd_gdb, "capture": cmd_capture, "all": cmd_all,

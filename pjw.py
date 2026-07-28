@@ -20,6 +20,10 @@ Commands
     stock          Flash ST's known-good prebuilt image (hardware bisect).
     check-image    Verify a signed image's payload alignment (default: the
                    current build output).
+    capture        Record the firmware's CSV timing telemetry from the ST-LINK
+                   virtual COM port into a file, then print a per-face-count
+                   summary.  usage: capture [seconds] [outfile.csv]
+                   Board must be RUNNING (switch LEFT).
     regs           Dump core registers (dev mode only).
     gdb            Load the ELF into RAM under GDB and bracket a hang.
     all            sync + build + flash
@@ -609,6 +613,91 @@ def cmd_gdb():
     note("use the CubeIDE GUI debugger instead (Debug As -> STM32 C/C++ Application).")
 
 
+def cmd_capture():
+    """Record the firmware's CSV telemetry from the ST-LINK VCP into a file.
+
+    usage: pjw capture [seconds] [outfile.csv]
+    The board must be RUNNING (boot-from-flash / switch LEFT).
+    USART1 (PE5/PE6) is the ST-LINK VCP on the DK, confirmed in UM3300.
+    """
+    head("capture CSV telemetry from the ST-LINK VCP")
+    secs = int(sys.argv[2]) if len(sys.argv) > 2 else 30
+    outp = Path(sys.argv[3]) if len(sys.argv) > 3 else (REPO / "docs" / "data" / "perf.csv")
+    outp.parent.mkdir(parents=True, exist_ok=True)
+
+    try:
+        import serial            # pyserial is in the model-zoo requirements
+        from serial.tools import list_ports
+    except ImportError:
+        bad("pyserial not available", "use the model-zoo venv python to run pjw")
+        return
+
+    port = None
+    for p in list_ports.comports():
+        if "STLink" in (p.description or "") or "ST-LINK" in (p.description or ""):
+            port = p.device
+            break
+    if not port:
+        bad("no ST-LINK virtual COM port found",
+            "is the board connected? (the VCP exists even in boot-from-flash)")
+        return
+    note(f"port {port} @115200, {secs}s -> {outp}")
+    note("board must be RUNNING (switch LEFT). Vary the number of faces while recording.")
+
+    rows = 0
+    try:
+        with serial.Serial(port, 115200, timeout=1) as ser, outp.open("w", newline="") as f:
+            t_end = time.time() + secs
+            while time.time() < t_end:
+                line = ser.readline().decode("ascii", errors="replace").strip()
+                if not line:
+                    continue
+                f.write(line + "\n")
+                if not line.startswith("frame"):
+                    rows += 1
+    except Exception as e:                     # noqa: BLE001 - report and move on
+        bad(f"serial error: {e}")
+        return
+
+    if rows:
+        ok(f"captured {rows} data rows -> {outp}")
+        _summarise_csv(outp)
+    else:
+        bad("no CSV rows captured")
+        note("is the firmware running and streaming? MSM_PerfCsv(1) must be called")
+        note("in the superloop, and the board must be in boot-from-flash mode")
+
+
+def _summarise_csv(path: Path):
+    """Group the captured rows by face count and print mean timings."""
+    import statistics
+    groups: dict[int, list[tuple[int, int, int, int]]] = {}
+    for line in path.read_text(errors="replace").splitlines():
+        if line.startswith("frame") or not line.strip():
+            continue
+        p = line.split(",")
+        if len(p) < 7:
+            continue
+        try:
+            faces = int(p[1])
+            groups.setdefault(faces, []).append(
+                (int(p[2]), int(p[3]), int(p[4]), int(p[5])))
+        except ValueError:
+            continue
+    if not groups:
+        return
+    head("summary (mean ms, n = frames)")
+    print(f"  {'faces':>5} {'n':>6} {'det':>8} {'crop':>8} {'emo':>8} {'loop':>8} {'fps':>7}")
+    for faces in sorted(groups):
+        g = groups[faces]
+        det = statistics.mean(x[0] for x in g) / 1000
+        crop = statistics.mean(x[1] for x in g) / 1000
+        emo = statistics.mean(x[2] for x in g) / 1000
+        loop = statistics.mean(x[3] for x in g) / 1000
+        fps = 1000 / loop if loop else 0
+        print(f"  {faces:>5} {len(g):>6} {det:>8.2f} {crop:>8.2f} {emo:>8.2f} {loop:>8.2f} {fps:>7.2f}")
+
+
 def cmd_all():
     cmd_sync()
     cmd_build()
@@ -620,7 +709,7 @@ COMMANDS = {
     "status": cmd_status, "sync": cmd_sync, "build": cmd_build, "deploy": cmd_deploy,
     "flash": cmd_flash, "flash-app": cmd_flash_app, "flash-emotion": cmd_flash_emotion,
     "stock": cmd_stock, "check-image": cmd_check_image, "regs": cmd_regs,
-    "gdb": cmd_gdb, "all": cmd_all,
+    "gdb": cmd_gdb, "capture": cmd_capture, "all": cmd_all,
 }
 
 

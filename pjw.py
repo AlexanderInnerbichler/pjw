@@ -752,33 +752,82 @@ def cmd_capture():
 
 
 def _summarise_csv(path: Path):
-    """Group the captured rows by face count and print mean timings."""
+    """Timings by face count, plus the game's own numbers.
+
+    Columns are looked up by NAME, not position. The previous version indexed
+    them and silently reported ui_us as loop_us once ui_us was inserted before
+    it - a capture claimed 45 fps while the board was doing 15.7."""
     import statistics
-    groups: dict[int, list[tuple[int, int, int, int]]] = {}
+
+    NAMES = ("frame faces det_us crop_us emo_us ui_us loop_us fps_x100 "
+             "emotion conf chance spins wins").split()
+    EMO = ["angry", "disgust", "fear", "happy", "sad", "surprise", "neutral"]
+
+    rows, header = [], None
     for line in path.read_text(errors="replace").splitlines():
-        if line.startswith("frame") or not line.strip():
+        line = line.strip()
+        if not line:
             continue
-        p = line.split(",")
-        if len(p) < 7:
+        if line.startswith("frame"):
+            header = line.split(",")           # trust the board's own header
+            continue
+        parts = line.split(",")
+        cols = header if header and len(header) == len(parts) else NAMES
+        if len(parts) < 7:
             continue
         try:
-            faces = int(p[1])
-            groups.setdefault(faces, []).append(
-                (int(p[2]), int(p[3]), int(p[4]), int(p[5])))
+            rows.append({k: int(v) for k, v in zip(cols, parts)})
         except ValueError:
             continue
-    if not groups:
+    if not rows:
         return
-    head("summary (mean ms, n = frames)")
-    print(f"  {'faces':>5} {'n':>6} {'det':>8} {'crop':>8} {'emo':>8} {'loop':>8} {'fps':>7}")
+
+    groups: dict[int, list[dict]] = {}
+    for r in rows:
+        groups.setdefault(r.get("faces", 0), []).append(r)
+
+    head("timing by face count (mean ms, n = frames)")
+    print(f"  {'faces':>5} {'n':>6} {'det':>8} {'crop':>8} {'emo':>8} "
+          f"{'ui':>8} {'loop':>8} {'fps':>7}")
     for faces in sorted(groups):
         g = groups[faces]
-        det = statistics.mean(x[0] for x in g) / 1000
-        crop = statistics.mean(x[1] for x in g) / 1000
-        emo = statistics.mean(x[2] for x in g) / 1000
-        loop = statistics.mean(x[3] for x in g) / 1000
-        fps = 1000 / loop if loop else 0
-        print(f"  {faces:>5} {len(g):>6} {det:>8.2f} {crop:>8.2f} {emo:>8.2f} {loop:>8.2f} {fps:>7.2f}")
+        m = lambda k: statistics.mean(r.get(k, 0) for r in g) / 1000
+        loop = m("loop_us")
+        print(f"  {faces:>5} {len(g):>6} {m('det_us'):>8.2f} {m('crop_us'):>8.2f} "
+              f"{m('emo_us'):>8.2f} {m('ui_us'):>8.2f} {loop:>8.2f} "
+              f"{(1000 / loop if loop else 0):>7.2f}")
+
+    if "emotion" not in rows[0]:
+        note("no game columns in this capture - firmware predates them")
+        return
+
+    seen = [r for r in rows if r["emotion"] >= 0]
+    head("emotion (frames where a face was above the confidence threshold)")
+    if not seen:
+        print("  none")
+    else:
+        for i, name in enumerate(EMO):
+            n = sum(1 for r in seen if r["emotion"] == i)
+            if not n:
+                continue
+            pct = 100.0 * n / len(seen)
+            conf = statistics.mean(r["conf"] for r in seen if r["emotion"] == i)
+            bar = "#" * int(pct / 2.5)
+            print(f"  {name:<9} {pct:5.1f}%  mean conf {conf:4.0f}%  {bar}")
+        print(f"  {'(none)':<9} {100.0 * (len(rows) - len(seen)) / len(rows):5.1f}%"
+              f"  of all frames had no usable face")
+
+    ch = [r["chance"] for r in rows]
+    spins = rows[-1]["spins"] - rows[0]["spins"]
+    wins = rows[-1]["wins"] - rows[0]["wins"]
+    head("game")
+    print(f"  win chance   {min(ch)}% .. {max(ch)}%   (ended at {ch[-1]}%)")
+    if spins > 0:
+        print(f"  spins        {spins}")
+        print(f"  wins         {wins}  =  {100.0 * wins / spins:.1f}% observed")
+        print(f"  expected     {statistics.mean(ch):.1f}% from the mean chance")
+    else:
+        print("  no spins during this capture")
 
 
 def cmd_all():

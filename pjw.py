@@ -786,16 +786,28 @@ def _summarise_csv(path: Path):
     for r in rows:
         groups.setdefault(r.get("faces", 0), []).append(r)
 
-    head("timing by face count (mean ms, n = frames)")
+    # A win celebration blocks the superloop for its whole duration and lands
+    # as one ~900 ms ui_us sample. Six of those in 357 frames pulled the mean
+    # ui from 22 ms to 37 ms, which is not a render cost anyone can act on.
+    # Median, and count them separately.
+    CELEBRATION_US = 200_000
+    n_big = sum(1 for r in rows if r.get("ui_us", 0) > CELEBRATION_US)
+
+    head("timing by face count (MEDIAN ms, n = frames)")
     print(f"  {'faces':>5} {'n':>6} {'det':>8} {'crop':>8} {'emo':>8} "
           f"{'ui':>8} {'loop':>8} {'fps':>7}")
     for faces in sorted(groups):
-        g = groups[faces]
-        m = lambda k: statistics.mean(r.get(k, 0) for r in g) / 1000
+        g = [r for r in groups[faces] if r.get("ui_us", 0) <= CELEBRATION_US]
+        if not g:
+            continue
+        m = lambda k: statistics.median(r.get(k, 0) for r in g) / 1000
         loop = m("loop_us")
         print(f"  {faces:>5} {len(g):>6} {m('det_us'):>8.2f} {m('crop_us'):>8.2f} "
               f"{m('emo_us'):>8.2f} {m('ui_us'):>8.2f} {loop:>8.2f} "
               f"{(1000 / loop if loop else 0):>7.2f}")
+    if n_big:
+        note(f"{n_big} frame(s) excluded: win celebration, which blocks the "
+             f"loop for ~900 ms by design")
 
     if "emotion" not in rows[0]:
         note("no game columns in this capture - firmware predates them")

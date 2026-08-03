@@ -105,9 +105,15 @@ class Monitor(tk.Tk):
         self.footer = tk.Frame(self, bg=th.BG)
         self.footer.pack(side="bottom", fill="x", padx=th.S4,
                          pady=(th.S2, th.S3))
+
+        # Getting back to the board must be one obvious click. It used to be a
+        # "Stop" button inside the Library tab's transport, which is not a
+        # place anyone would look for "show me the board again".
+        self.btn_live = th.button(self.footer, "● Live", self.go_live, th.LIVE)
+        self.btn_live.pack(side="left")
         self.btn_rec = th.button(self.footer, "● Start experiment",
                                  self.toggle_record, th.BAD)
-        self.btn_rec.pack(side="left")
+        self.btn_rec.pack(side="left", padx=(th.S2, 0))
         th.button(self.footer, "Reset stats", self.reset
                   ).pack(side="left", padx=(th.S2, 0))
         th.button(self.footer, "Open data folder", self._open_folder
@@ -144,8 +150,25 @@ class Monitor(tk.Tk):
         self._use(src)
         self.nb.select(self.live)
 
+    def go_live(self) -> None:
+        """Back to the board, from anywhere."""
+        if self.replaying:
+            self.start_replay(None)
+            self.lbl_rec.config(text="live", fg=th.LIVE)
+        self.nb.select(self.live)
+
+    @property
+    def replaying(self) -> bool:
+        return self.source is not None and self.source.kind == "replay"
+
     def _show_source(self) -> None:
         self.header.show_source(self.source, self.status_text)
+        # The active source is stated twice - header badge and footer button -
+        # because mistaking a recording for the board is the one error this
+        # window must never invite.
+        self.btn_live.config(fg=th.DIM if not self.replaying else th.LIVE,
+                             text="● Live" if not self.replaying
+                             else "● Back to Live")
 
     def _send_to_slot(self, slot: str, path: Path) -> None:
         self.compare.load(slot, path)
@@ -202,6 +225,20 @@ class Monitor(tk.Tk):
             self._stop_record()
             return
 
+        # Two ways to record nothing, both of which used to succeed silently
+        # and then fail at the analysis step with a message that explained
+        # none of it. An empty capture is never what anyone wanted.
+        if self.replaying:
+            self.lbl_rec.config(
+                text="that would just copy the file - press Live first",
+                fg=th.WARN)
+            return
+        if not self.state.rows or self.state.stale:
+            self.lbl_rec.config(
+                text="no telemetry arriving - board running, `csv telemetry` ON?",
+                fg=th.WARN)
+            return
+
         label = simpledialog.askstring(
             "Start experiment",
             "Describe this run - it goes in the report:\n"
@@ -233,6 +270,16 @@ class Monitor(tk.Tk):
             self.rec_file = None
         self.btn_rec.config(text="● Start experiment", fg=th.BAD)
         secs = datetime.now().timestamp() - self.exp_t0
+
+        if not self.rec_rows:
+            # A header and nothing else. Leaving it on disk means it shows up
+            # in the library as a capture, which it is not.
+            self.rec_path.unlink(missing_ok=True)
+            self.lbl_rec.config(
+                text=f"nothing recorded in {secs:.0f}s - no telemetry arriving",
+                fg=th.BAD)
+            return
+
         self.lbl_rec.config(text=f"analysing {self.rec_rows} rows...", fg=th.DIM)
         self.update_idletasks()
         try:

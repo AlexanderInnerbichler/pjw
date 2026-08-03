@@ -145,6 +145,7 @@ def test_statistics_match_telemetry_exactly(app):
 # --- recording ------------------------------------------------------------
 def test_experiment_writes_a_capture_that_reloads(app, tmp_path):
     app._on_line(",".join(T.COLUMNS))
+    _feed(app, 3)                                # telemetry must be arriving
     app.toggle_record()
     _feed(app, 25, first=100)
     app.toggle_record()
@@ -154,9 +155,56 @@ def test_experiment_writes_a_capture_that_reloads(app, tmp_path):
     assert len(T.load(csv)) == 25 == app.rec_rows
 
 
+def test_recording_refuses_when_nothing_is_arriving(app, tmp_path):
+    """An empty capture is never what anyone wanted.
+
+    This really happened: the window was opened in replay, playback finished,
+    Record was pressed, and it wrote a 148-byte file containing the header and
+    nothing else - then failed at the analysis step with a message that
+    explained none of it."""
+    app.toggle_record()
+    assert not app.recording
+    assert list(tmp_path.iterdir()) == [], "wrote a file with no data in it"
+    assert "no telemetry" in app.lbl_rec.cget("text")
+
+
+def test_recording_refuses_during_replay(app, tmp_path):
+    """Recording a replay would just copy a file that already exists."""
+    capture = tmp_path / "src.csv"
+    capture.write_text(",".join(T.COLUMNS) + "\n" + _row(frame=1, loop_us=66500))
+    app.start_replay(capture)
+    try:
+        app.toggle_record()
+        assert not app.recording
+        assert "Live" in app.lbl_rec.cget("text")
+    finally:
+        app.start_replay(None)
+
+
+def test_an_empty_recording_is_removed_not_left_behind(app, tmp_path):
+    """A header-only file must not show up in the library as a capture."""
+    app._on_line(",".join(T.COLUMNS))
+    _feed(app, 3)
+    app.toggle_record()                          # allowed: rows are arriving
+    assert app.recording
+    app._stop_record()                           # but none arrived while on
+    assert list(tmp_path.iterdir()) == []
+    assert "nothing recorded" in app.lbl_rec.cget("text")
+
+
+def test_live_button_returns_from_replay(app, tmp_path):
+    capture = tmp_path / "r.csv"
+    capture.write_text(",".join(T.COLUMNS) + "\n" + _row(frame=1, loop_us=66500))
+    app.start_replay(capture)
+    assert app.replaying
+    app.go_live()
+    assert not app.replaying
+
+
 def test_recording_survives_a_truncated_line(app, tmp_path):
     """A serial fragment must not stop the recording or corrupt the file."""
     app._on_line(",".join(T.COLUMNS))
+    _feed(app, 3)                                # telemetry must be arriving
     app.toggle_record()
     _feed(app, 5)
     app._on_line("1,2,3")                        # a fragment, as really occurs

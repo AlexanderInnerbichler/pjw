@@ -56,7 +56,16 @@ CARD = "#26262e"
 BTN = "#33333d"
 
 FIELDS = ("frame", "faces", "det_us", "crop_us", "emo_us", "ui_us", "loop_us",
-          "fps_x100", "emotion", "conf", "chance", "spins", "wins")
+          "fps_x100", "emotion", "conf", "chance", "spins", "wins",
+          "s_angry", "s_disgust", "s_fear", "s_happy", "s_sad",
+          "s_surprise", "s_neutral")
+
+SCORE_KEYS = ("s_angry", "s_disgust", "s_fear", "s_happy", "s_sad",
+              "s_surprise", "s_neutral")
+
+# A win celebration blocks the superloop by design and lands as one ~900 ms
+# ui_us sample; including those in the averages describes nothing actionable.
+CELEBRATION_US = 200_000
 
 EMO_NAMES = ("angry", "disgust", "fear", "happy", "sad", "surprise", "neutral")
 EMO_COLS = ("#e0575b", "#a86fd0", "#8e7cc3", "#4ec9b0",
@@ -120,6 +129,12 @@ class Monitor(tk.Tk):
         self.hist_emo: list[int] = []
         self.hist_class: list[int] = []     # emotion index per frame, -1 = none
         self.hist_chance: list[int] = []
+        self.scores: list[int] = [0] * 7    # current distribution
+        self.dwell: dict[int, list[int]] = {}   # class -> run lengths, frames
+        self.switches = 0   # label changes; high with short dwell = flicker
+        self.run_class = -2
+        self.run_len = 0
+        self.conf_by_class: dict[int, list[int]] = {}
         self.cols: tuple[str, ...] = FIELDS  # replaced when a header arrives
         self.recording = False
         self.rec_file = None
@@ -193,18 +208,30 @@ class Monitor(tk.Tk):
                                     highlightthickness=0)
         self.emo_canvas.pack(fill="x")
 
+        score_box = tk.Frame(self, bg=BG)
+        score_box.pack(fill="x", padx=12, pady=(8, 2))
+        tk.Label(score_box,
+                 text="live score distribution - the argmax alone cannot tell a "
+                      "confident call from a near-tie",
+                 bg=BG, fg=DIM, font=("Segoe UI", 9)).pack(anchor="w")
+        self.score_canvas = tk.Canvas(score_box, height=118, bg="#22222a",
+                                      highlightthickness=0)
+        self.score_canvas.pack(fill="x")
+
         mid = tk.Frame(self, bg=BG)
         mid.pack(fill="both", expand=True, padx=12, pady=(8, 4))
-        tk.Label(mid, text="running statistics by face count   (mean ms +/- sd)",
+        tk.Label(mid, text="per emotion:  share of frames, mean confidence, "
+                           "mean dwell (frames it survives before switching)",
                  bg=BG, fg=DIM, font=("Segoe UI", 9)).pack(anchor="w")
-        cols = ("faces", "n", "det", "crop", "emo", "loop", "fps")
+        cols = ("emotion", "share", "frames", "conf", "dwell", "bar")
         self.tree = ttk.Treeview(mid, columns=cols, show="headings",
-                                 style="T.Treeview", height=5)
-        widths = {"faces": 60, "n": 70, "det": 135, "crop": 135,
-                  "emo": 135, "loop": 135, "fps": 90}
+                                 style="T.Treeview", height=8)
+        widths = {"emotion": 90, "share": 70, "frames": 70, "conf": 90,
+                  "dwell": 80, "bar": 260}
         for c in cols:
             self.tree.heading(c, text=c)
-            self.tree.column(c, width=widths[c], anchor="center")
+            self.tree.column(c, width=widths[c],
+                             anchor="w" if c == "bar" else "center")
         self.tree.pack(fill="both", expand=True, pady=(2, 0))
 
         bar = tk.Frame(self, bg=BG)
@@ -263,8 +290,24 @@ class Monitor(tk.Tk):
             (d["det_us"], d["crop_us"], d["emo_us"], d["loop_us"]))
         self.hist_loop.append(d["loop_us"])
         self.hist_emo.append(d["emo_us"])
-        self.hist_class.append(d.get("emotion", -1))
+        e = d.get("emotion", -1)
+        self.hist_class.append(e)
         self.hist_chance.append(d.get("chance", 0))
+        if all(k in d for k in SCORE_KEYS):
+            self.scores = [d[k] for k in SCORE_KEYS]
+        if e >= 0:
+            self.conf_by_class.setdefault(e, []).append(d.get("conf", 0))
+
+        # dwell = how many consecutive frames a class survives. Short runs mean
+        # the argmax is flickering between near-tied classes, which is the thing
+        # a single "current emotion" readout cannot show you.
+        if e == self.run_class:
+            self.run_len += 1
+        else:
+            if self.run_class >= 0 and self.run_len:
+                self.dwell.setdefault(self.run_class, []).append(self.run_len)
+                self.switches += 1
+            self.run_class, self.run_len = e, 1
         for h in (self.hist_loop, self.hist_emo, self.hist_class, self.hist_chance):
             del h[:-self.MAXPTS]
 
@@ -303,14 +346,56 @@ class Monitor(tk.Tk):
 
         for i in self.tree.get_children():
             self.tree.delete(i)
-        for faces in sorted(self.groups):
-            g = self.groups[faces]
-            loop_mean = statistics.mean(x[3] / 1000 for x in g)
+        total = len(self.hist_class) and sum(1 for c in self.hist_class if c >= 0)
+        seen = [c for c in self.hist_class if c >= 0]
+        for idx, name in enumerate(EMO_NAMES):
+            n = sum(1 for c in seen if c == idx)
+            if not n:
+                continue
+            share = 100.0 * n / max(len(seen), 1)
+            runs = self.dwell.get(idx, [])
+            dw = f"{statistics.mean(runs):.1f}" if runs else "--"
+            cf = self.conf_by_class.get(idx, [])
+            cfs = (f"{statistics.mean(cf):.0f}% +/-{statistics.pstdev(cf):.0f}"
+                   if len(cf) > 1 else (f"{cf[0]}%" if cf else "--"))
             self.tree.insert("", "end", values=(
-                faces, len(g), self._cell(g, 0), self._cell(g, 1),
-                self._cell(g, 2), self._cell(g, 3),
-                f"{1000/loop_mean:.2f}" if loop_mean else "--"))
+                name, f"{share:.1f}%", n, cfs, dw, "#" * int(share / 2.5)))
+        if seen:
+            noface = 100.0 * (len(self.hist_class) - len(seen)) / len(self.hist_class)
+            self.tree.insert("", "end", values=(
+                "(no face)", f"{noface:.1f}%", len(self.hist_class) - len(seen),
+                "", "", ""))
         self._draw_chart()
+        self._draw_scores()
+
+    def _draw_scores(self):
+        """Seven bars, current frame. The gap between the top two is the whole
+        point: a 60/12 split and a 31/29 split produce the same label."""
+        c = self.score_canvas
+        c.delete("all")
+        w = max(c.winfo_width(), 200)
+        h = max(c.winfo_height(), 60)
+        if not any(self.scores):
+            c.create_text(10, h / 2, anchor="w", fill=DIM,
+                          font=("Consolas", 9), text="no face in shot")
+            return
+
+        top = max(self.scores)
+        row = h / len(self.scores)
+        label_w = 74
+        for i, v in enumerate(self.scores):
+            y = i * row
+            lead = (v == top)
+            c.create_text(6, y + row / 2, anchor="w",
+                          fill=EMO_COLS[i] if lead else DIM,
+                          font=("Consolas", 9, "bold" if lead else "normal"),
+                          text=EMO_NAMES[i])
+            bw = (w - label_w - 44) * (v / 100.0)
+            c.create_rectangle(label_w, y + 2, label_w + max(bw, 1), y + row - 2,
+                               fill=EMO_COLS[i] if lead else "#3a3a46", outline="")
+            c.create_text(w - 6, y + row / 2, anchor="e",
+                          fill=FG if lead else DIM,
+                          font=("Consolas", 9), text=f"{v:3d}%")
 
     def _draw_chart(self):
         c = self.canvas
@@ -430,6 +515,12 @@ class Monitor(tk.Tk):
         self.lbl_rec.config(text=f"summary -> {p.name}")
 
     def _reset(self):
+        self.dwell.clear()
+        self.conf_by_class.clear()
+        self.hist_class.clear()
+        self.hist_chance.clear()
+        self.switches = 0
+        self.run_class, self.run_len = -2, 0
         self.groups.clear()
         self.hist_loop.clear()
         self.hist_emo.clear()

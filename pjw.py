@@ -829,6 +829,24 @@ def _summarise_csv(path: Path):
         print(f"  {'(none)':<9} {100.0 * (len(rows) - len(seen)) / len(rows):5.1f}%"
               f"  of all frames had no usable face")
 
+    SCORE_KEYS = ("s_angry", "s_disgust", "s_fear", "s_happy", "s_sad",
+                  "s_surprise", "s_neutral")
+    if all(k in rows[0] for k in SCORE_KEYS) and seen:
+        head("mean score per class, over frames with a usable face")
+        note("a label is only as trustworthy as its margin over the runner-up")
+        for i, name in enumerate(EMO):
+            v = statistics.mean(r[SCORE_KEYS[i]] for r in seen)
+            print(f"  {name:<9} {v:5.1f}  {'#' * int(v / 2)}")
+        margins = []
+        for r in seen:
+            v = sorted((r[k] for k in SCORE_KEYS), reverse=True)
+            margins.append(v[0] - v[1])
+        print()
+        print(f"  winner-to-runner-up margin: median "
+              f"{statistics.median(margins):.0f} points, "
+              f"{100.0 * sum(1 for m in margins if m < 10) / len(margins):.0f}% "
+              f"of calls were within 10")
+
     ch = [r["chance"] for r in rows]
     spins = rows[-1]["spins"] - rows[0]["spins"]
     wins = rows[-1]["wins"] - rows[0]["wins"]

@@ -174,4 +174,23 @@ code: the flash memory map in `flash.py`, and `PROJECT`/`DEPLOY_CFG` in
 design — they are checked against the firmware's own header by a test, so they
 should move only alongside it.
 
-A licence has not been chosen; add one before publishing.
+## Licence and third-party tools
+
+PJW is [MIT licensed](LICENSE).
+
+It contains no STMicroelectronics code. It *invokes* ST's command line tools —
+STM32CubeIDE, `STM32_Programmer_CLI`, `STM32_SigningTool_CLI` — as separate
+processes, and ships none of them: they are discovered on the machine, where
+you installed them under ST's own terms. What PJW encodes about them is
+interface detail (flash addresses, command flags, the `0x400` payload offset),
+not their software.
+
+The firmware this drives is a different matter, and lives in a different
+repository. It derives from ST's `STM32N6-GettingStarted-FaceDetection`
+example, whose components are variously **SLA0044** (ST's own terms —
+redistribution for use on ST devices only), **BSD-3-Clause** and
+**Apache-2.0**. Those licences and notices stay exactly where ST put them; the
+MIT licence here covers this directory alone.
+
+STM32 is a trademark of STMicroelectronics. This project is not affiliated with
+or endorsed by ST.

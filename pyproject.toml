@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "pjw"
 version = "1.1.0"
 description = "Build, flash and measurement tooling for an STM32N6 facial-emotion recognition pipeline"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "Alexander Innerbichler", email = "alexinnerbichler43@gmail.com" }]
 keywords = ["stm32", "stm32n6", "embedded", "telemetry", "neural-art", "fer"]

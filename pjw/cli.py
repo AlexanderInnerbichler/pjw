@@ -71,7 +71,10 @@ def build_parser() -> argparse.ArgumentParser:
     an.add_argument("file", type=Path)
     an.add_argument("label", nargs="?", help="default: the file stem")
 
-    _add(sub, "monitor", "live telemetry dashboard (GUI)")
+    m = _add(sub, "monitor", "live telemetry dashboard (GUI)")
+    m.add_argument("--port", help="serial port (default: find the ST-LINK VCP)")
+    m.add_argument("--baud", type=int, default=115200)
+    m.add_argument("--replay", type=Path, help="open a capture instead of the board")
 
     r = _add(sub, "regs", "dump core registers (dev mode only)")
     r.add_argument("--raw", action="store_true")
@@ -138,7 +141,12 @@ def main(argv: list[str] | None = None) -> int:
             shell.bad(f"analysis failed: {e}")
     elif args.cmd == "monitor":
         from . import monitor
-        monitor.main([])
+        opts = ["--baud", str(args.baud)]
+        if args.port:
+            opts += ["--port", args.port]
+        if args.replay:
+            opts += ["--replay", str(args.replay)]
+        monitor.main(opts)
     elif args.cmd == "regs":
         from . import debug
         debug.regs(paths, raw=args.raw)

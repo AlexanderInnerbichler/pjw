@@ -48,11 +48,47 @@ pjw/
   capture.py     serial telemetry recording
   telemetry.py   THE row schema, parsing and statistics
   report.py      markdown + plots for one capture
-  monitor.py     live Tk dashboard
   assets.py      PNG -> ARGB4444 reel sprites
   debug.py       core registers
+  monitor/       live dashboard (see below)
 tests/           runs without a board
 ```
+
+## Monitor
+
+```
+python tools/pjw.py monitor [--port COMx] [--replay docs/data/some.csv]
+```
+
+A pinned header and footer with tabs between them: **Live · Emotion · Timing ·
+Library · Compare**.
+
+```
+monitor/
+  app.py         window, header, tabs, footer, wiring
+  sources.py     SerialSource / ReplaySource - one queue, either origin
+  state.py       bounded row buffer; statistics come from telemetry
+  theme.py       colours, type, spacing
+  widgets.py     cards, sparklines, canvas helpers
+  panels/        one file per tab
+```
+
+Replay feeds recorded rows through the *same* path as the board, so there is
+no second rendering path to keep correct — and a capture can be examined, or
+demonstrated, with no hardware present. Starting a replay releases the serial
+port, which is what otherwise makes `pjw capture` fail with access denied while
+the monitor is open.
+
+Two things in here are load-bearing and easy to undo by accident:
+
+- **The footer is packed before the notebook.** Packed the other way round, an
+  expanding panel takes everything and the controls are allocated one pixel —
+  which is exactly what happened: `Start experiment` was invisible at the
+  default window size, and the emotion table was clipped to two of eight rows.
+  `test_monitor.py` measures this at several window sizes.
+- **Statistics come from `telemetry.summarise`, not from the window.** The
+  monitor used to keep its own dwell and share counters, over different windows
+  from each other, so two columns of one table could not be read together.
 
 ## Tests
 

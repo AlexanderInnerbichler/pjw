@@ -65,6 +65,38 @@ def test_parse_rejects_wrong_width():
     assert T.parse_line("not,a,number" + ",0" * (len(T.COLUMNS) - 3)) is None
 
 
+# --- headerless captures --------------------------------------------------
+# Recording starts mid-stream, so most real captures have no header at all.
+# Requiring the current 20-column schema made every archived session read as
+# "no usable rows" - the analysis silently had nothing to analyse.
+LEGACY_ROW = ",".join(str(i) for i in range(13))
+TRUNCATED = "1,2,3,4,5"
+
+
+def test_load_infers_the_schema_of_a_headerless_legacy_capture(tmp_path):
+    f = tmp_path / "old.csv"
+    f.write_text("\n".join([LEGACY_ROW] * 4))
+    rows = T.load(f)
+    assert len(rows) == 4
+    assert rows[0]["loop_us"] == 6 and "s_happy" not in rows[0]
+
+
+def test_load_drops_truncated_lines_instead_of_zero_filling_them(tmp_path):
+    """The real sessions carry six 5-field fragments among 357 good rows.
+
+    A fragment is corruption, not an older format. Mapping one onto the leading
+    columns would invent a frame that rendered in zero microseconds."""
+    f = tmp_path / "mixed.csv"
+    f.write_text("\n".join([LEGACY_ROW] * 10 + [TRUNCATED] * 3))
+    assert len(T.load(f)) == 10
+
+
+def test_inferred_width_is_the_mode_not_the_first_row(tmp_path):
+    f = tmp_path / "lead.csv"
+    f.write_text("\n".join([TRUNCATED] + [LEGACY_ROW] * 5))
+    assert len(T.load(f)) == 5
+
+
 def test_load_prefers_the_boards_own_header(tmp_path):
     """A capture that starts mid-stream falls back; one with a header trusts it."""
     f = tmp_path / "c.csv"

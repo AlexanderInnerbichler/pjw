@@ -14,6 +14,7 @@ the fallback for a capture that started mid-stream and never saw one.
 from __future__ import annotations
 
 import statistics
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +34,14 @@ Row = dict[str, int]
 
 
 def parse_line(line: str, columns: tuple[str, ...] = COLUMNS) -> Row | None:
+    """One row, or None if it does not fit the schema exactly.
+
+    The width must match. A serial capture contains truncated lines - the
+    archived sessions each hold six 5-field fragments among 357 good rows - and
+    a short row is corruption, not an older format. Mapping one onto the leading
+    columns would turn a fragment into a measurement reading zero microseconds.
+    Older schemas are handled in `load`, which works out the width once for the
+    whole file rather than guessing per line."""
     parts = line.strip().split(",")
     if len(parts) != len(columns):
         return None
@@ -42,21 +51,33 @@ def parse_line(line: str, columns: tuple[str, ...] = COLUMNS) -> Row | None:
         return None
 
 
+def _infer_columns(body: list[str]) -> tuple[str, ...]:
+    """Schema for a capture that never printed a header.
+
+    Recording usually starts mid-stream, so the header is often missing, and the
+    older sessions predate the score fields entirely. Columns have only ever
+    been appended, so an older capture is a prefix of the current schema and its
+    width identifies it. The width is taken as the MODE, not the maximum or the
+    first row: a capture is a mixture of good rows and a handful of truncated
+    ones, and only the commonest width describes the firmware that wrote it."""
+    if not body:
+        return COLUMNS
+    widths = Counter(len(line.split(",")) for line in body)
+    width = widths.most_common(1)[0][0]
+    return COLUMNS[:width] if width <= len(COLUMNS) else COLUMNS
+
+
 def load(path: Path) -> list[Row]:
     """Rows from a capture, trusting the board's own header when present."""
-    rows: list[Row] = []
-    columns = COLUMNS
-    for line in Path(path).read_text(errors="replace").splitlines():
-        line = line.strip()
-        if not line or line.startswith("win_anim"):
-            continue
-        if line.startswith("frame"):
-            columns = tuple(c.strip() for c in line.split(","))
-            continue
-        row = parse_line(line, columns)
-        if row:
-            rows.append(row)
-    return rows
+    lines = [ln.strip() for ln in Path(path).read_text(errors="replace").splitlines()]
+    lines = [ln for ln in lines if ln and not ln.startswith("win_anim")]
+
+    header = next((ln for ln in lines if ln.startswith("frame")), None)
+    body = [ln for ln in lines if not ln.startswith("frame")]
+    columns = (tuple(c.strip() for c in header.split(","))
+               if header else _infer_columns(body))
+
+    return [row for row in (parse_line(ln, columns) for ln in body) if row]
 
 
 def steady(rows: list[Row]) -> list[Row]:

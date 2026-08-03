@@ -60,7 +60,7 @@ class Monitor(tk.Tk):
 
         self.q: queue.Queue = queue.Queue()
         self.state = State()
-        self.source: sources.Source | None = None
+        self.source: sources.SerialSource | None = None
         self.serial = sources.SerialSource(port, baud)
         self.status_text = ""
 
@@ -212,7 +212,7 @@ class Monitor(tk.Tk):
         self.lbl_rec.config(text=f"offline - port released, "
                                  f"{self.state.total} rows kept", fg=th.DIM)
 
-    def _use(self, src: sources.Source | None) -> None:
+    def _use(self, src: sources.SerialSource | None) -> None:
         if self.source:
             self.source.stop()
         # Anything still queued belongs to the source being dropped. Left

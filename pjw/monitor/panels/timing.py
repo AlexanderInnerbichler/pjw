@@ -14,7 +14,7 @@ import tkinter as tk
 
 from .. import theme as th
 from .. import widgets as W
-from ..state import WINDOWS, State, loop_histogram
+from ..state import State, loop_histogram
 
 SENSOR_MS = 1000.0 / 30.0
 

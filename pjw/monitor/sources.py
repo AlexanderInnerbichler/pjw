@@ -10,35 +10,21 @@ from __future__ import annotations
 import queue
 import threading
 
+from ..capture import find_port          # one implementation, not two
+
 try:
     import serial
-    from serial.tools import list_ports
 except ImportError:                                      # pragma: no cover
     raise SystemExit("pyserial missing - run with the model-zoo venv python")
 
 
-def find_vcp() -> str | None:
-    for p in list_ports.comports():
-        d = (p.description or "") + (p.manufacturer or "")
-        if "STLink" in d or "ST-LINK" in d or "STMicro" in d:
-            return p.device
-    return None
+class SerialSource:
+    """The board. Reconnects on its own when it is reset or re-plugged.
 
-
-class Source:
-    """Common shape. `kind` drives the colour and wording in the header."""
-
-    kind = "none"
-    label = ""
-
-    def start(self, q: queue.Queue) -> None: ...
-    def stop(self) -> None: ...
-
-
-class SerialSource(Source):
-    """The board. Reconnects on its own when it is reset or re-plugged."""
-
-    kind = "live"
+    There is no `Source` base class any more. There was one, so that replay
+    could pretend to be a source; replay is now a cursor over an array and this
+    is the only thing left that streams. An abstract base with one
+    implementation and no second caller is a shape, not a design."""
 
     def __init__(self, port: str | None, baud: int):
         self.port = port
@@ -62,7 +48,7 @@ class SerialSource(Source):
 
     def _run(self, q: queue.Queue) -> None:
         while not self._stop.is_set():
-            port = self.port or find_vcp()
+            port = self.port or find_port()
             if not port:
                 q.put(("status", "no ST-LINK VCP - is the board plugged in?"))
                 self._stop.wait(1.5)

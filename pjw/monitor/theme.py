@@ -42,7 +42,6 @@ MARK = "#ffffff"
 
 # --- type -----------------------------------------------------------------
 F_TITLE = ("Segoe UI", 13, "bold")
-F_HEAD = ("Segoe UI", 10, "bold")
 F_LABEL = ("Segoe UI", 9)
 F_VALUE = ("Consolas", 16, "bold")
 F_MONO = ("Consolas", 9)

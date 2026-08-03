@@ -10,7 +10,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import build, capture, config, doctor, flash, report, shell, telemetry
+from . import (build, capture, config, doctor, flash, provenance, report,
+               shell, telemetry)
 
 DESCRIPTION = """\
 PJW - "Please Just Work"
@@ -119,9 +120,13 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "check-image":
         flash.cmd_check_image(paths, args.file)
     elif args.cmd == "capture":
-        out = args.out or capture.default_path(paths.data, args.label)
+        meta = provenance.snapshot(paths, repo=paths.repo)
+        if args.label:
+            meta["label"] = args.label
+        out = args.out or capture.default_path(paths.data, args.label,
+                                               provenance.tag(meta))
         shell.head("capture CSV telemetry")
-        n = capture.record(args.seconds, out)
+        n = capture.record(args.seconds, out, meta=meta)
         if not n:
             shell.bad("no CSV rows captured",
                       "is `csv telemetry` ON in SETTINGS, and the board running?")

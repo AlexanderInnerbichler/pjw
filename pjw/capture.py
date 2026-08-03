@@ -25,8 +25,11 @@ def find_port() -> str | None:
     return None
 
 
-def record(seconds: int, out: Path, baud: int = 115200) -> int:
-    """Stream rows to `out` verbatim. Returns the number of data rows."""
+def record(seconds: int, out: Path, baud: int = 115200, meta=None) -> int:
+    """Stream rows to `out` verbatim. Returns the number of data rows.
+
+    `meta` is written as a leading comment block so the capture records which
+    firmware produced it - see provenance.py."""
     try:
         import serial
     except ImportError:
@@ -47,6 +50,9 @@ def record(seconds: int, out: Path, baud: int = 115200) -> int:
     try:
         with serial.Serial(port, baud, timeout=1) as ser, \
                 out.open("w", newline="", encoding="utf-8") as f:
+            if meta:
+                from . import provenance
+                f.write(provenance.header(meta))
             end = time.time() + seconds
             while time.time() < end:
                 line = ser.readline().decode("ascii", errors="replace").strip()
@@ -61,7 +67,12 @@ def record(seconds: int, out: Path, baud: int = 115200) -> int:
     return rows
 
 
-def default_path(data_dir: Path, label: str | None = None) -> Path:
+def default_path(data_dir: Path, label: str | None = None,
+                 build: str = "") -> Path:
+    """`<label>_<date>_<time>[_<build>].csv`
+
+    The build tag is the signed image's digest where it is known, so two runs
+    of the same experiment against different firmware cannot be confused."""
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     slug = "".join(c if c.isalnum() else "_" for c in (label or "capture").lower())
-    return data_dir / f"{slug}_{stamp}.csv"
+    return data_dir / (f"{slug}_{stamp}" + (f"_{build}" if build else "") + ".csv")

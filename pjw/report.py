@@ -21,14 +21,23 @@ EMO_COLOURS = ("#e0575b", "#a86fd0", "#8e7cc3", "#4ec9b0",
                "#5a8ad6", "#e0a458", "#6f6f7d")
 
 
-def markdown(rows: list[T.Row], label: str, csv_name: str) -> str:
+def markdown(rows: list[T.Row], label: str, csv_name: str,
+             meta: dict[str, str] | None = None) -> str:
     s = T.summarise(rows)
     seen = T.usable(rows)
     faces = sum(1 for r in rows if r.get("faces", 0) > 0)
     L = [f"# Experiment: {label}", "",
-         f"*{datetime.now():%Y-%m-%d %H:%M}*  |  raw data: `{csv_name}`", "",
-         "## Run", "", "| | |", "|---|---|",
-         f"| frames | {s.frames} |"]
+         f"*{datetime.now():%Y-%m-%d %H:%M}*  |  raw data: `{csv_name}`", ""]
+    if meta:
+        # Named first, because every number below is only meaningful with it.
+        L += ["## Provenance", "", "| | |", "|---|---|"]
+        L += [f"| {k} | `{v}` |" for k, v in meta.items() if k != "label"]
+        if "dirty" in meta.get("commit", ""):
+            L += ["", "> Recorded from a working tree with uncommitted "
+                  "changes; the commit alone does not identify this build."]
+        L.append("")
+    L += ["## Run", "", "| | |", "|---|---|",
+          f"| frames | {s.frames} |"]
     if s.fps:
         L.append(f"| duration | {s.frames / s.fps:.0f} s (at {s.fps:.1f} fps) |")
     L += [f"| face in shot | {100.0 * faces / max(s.frames, 1):.0f}% of frames |",
@@ -135,11 +144,14 @@ def plot(rows: list[T.Row], label: str, out: Path) -> None:
 
 
 def analyse(csv_path: Path, label: str) -> list[Path]:
+    from . import provenance
+
     rows = T.load(csv_path)
     if not rows:
         raise ValueError(f"no usable rows in {csv_path}")
+    meta = provenance.read(csv_path)
     md = csv_path.with_suffix(".md")
-    md.write_text(markdown(rows, label, csv_path.name), encoding="utf-8")
+    md.write_text(markdown(rows, label, csv_path.name, meta), encoding="utf-8")
     written = [md]
     try:
         png = csv_path.with_suffix(".png")

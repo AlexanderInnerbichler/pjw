@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import simpledialog, ttk
 
-from .. import report
+from .. import config, provenance, report
 from . import sources, theme as th
 from .header import HeaderBar
 from .panels.compare import ComparePanel
@@ -47,6 +47,12 @@ class Monitor(tk.Tk):
 
         self.q: queue.Queue = queue.Queue()
         self.state = State()
+        # Resolved once: provenance needs the signed image, and discovery
+        # walks the filesystem. Failing here must not stop the window opening.
+        try:
+            self.paths = config.load(REPO)
+        except Exception:                                # noqa: BLE001
+            self.paths = None
         self.source: sources.Source | None = None
         self.serial = sources.SerialSource(port, baud)
         self.status_text = "starting..."
@@ -251,8 +257,15 @@ class Monitor(tk.Tk):
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         slug = "".join(c if c.isalnum() else "_" for c in label.lower())[:32]
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.rec_path = DATA_DIR / f"exp_{slug}_{stamp}.csv"
+        meta = provenance.snapshot(self.paths, repo=REPO)
+        build = provenance.tag(meta)
+        self.rec_path = DATA_DIR / (
+            f"exp_{slug}_{stamp}" + (f"_{build}" if build else "") + ".csv")
         self.rec_file = self.rec_path.open("w", newline="", encoding="utf-8")
+        # Provenance first, then the header. A capture has to say which build
+        # produced it; six months on, a number nobody can trace to a firmware
+        # image is an anecdote.
+        self.rec_file.write(provenance.header({**meta, "label": label}))
         # Self-describing offline: a connection made mid-stream never sees the
         # board's own header line.
         self.rec_file.write(",".join(self.state.cols) + "\n")

@@ -70,7 +70,11 @@ def _infer_columns(body: list[str]) -> tuple[str, ...]:
 def load(path: Path) -> list[Row]:
     """Rows from a capture, trusting the board's own header when present."""
     lines = [ln.strip() for ln in Path(path).read_text(errors="replace").splitlines()]
-    lines = [ln for ln in lines if ln and not ln.startswith("win_anim")]
+    # `#` lines are the provenance block - see provenance.py. Dropped here
+    # explicitly rather than left to fail parsing, so they cannot skew the
+    # width inference below.
+    lines = [ln for ln in lines
+             if ln and not ln.startswith("win_anim") and not ln.startswith("#")]
 
     header = next((ln for ln in lines if ln.startswith("frame")), None)
     body = [ln for ln in lines if not ln.startswith("frame")]

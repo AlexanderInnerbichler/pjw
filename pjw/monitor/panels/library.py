@@ -15,12 +15,13 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
 
+from ... import provenance
 from ... import telemetry as T
 from .. import theme as th
 
-COLS = ("label", "when", "rows", "duration", "face", "loop")
-WIDTHS = {"label": 240, "when": 116, "rows": 62, "duration": 74,
-          "face": 62, "loop": 76}
+COLS = ("label", "when", "build", "rows", "duration", "face", "loop")
+WIDTHS = {"label": 210, "when": 108, "build": 96, "rows": 58, "duration": 68,
+          "face": 58, "loop": 70}
 _STAMP = re.compile(r"_(\d{8})_(\d{6})$")
 
 
@@ -40,11 +41,16 @@ def describe(path: Path) -> dict[str, object]:
             when = datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
         except ValueError:
             pass
-    label = stem.removeprefix("exp_").replace("_", " ").strip() or path.stem
+    meta = provenance.read(path)
+    build = meta.get("image") or meta.get("commit", "")
+    if build and stem.endswith("_" + build.split("-")[0]):
+        stem = stem[:-(len(build.split("-")[0]) + 1)]    # already in the name
+    label = meta.get("label") or (
+        stem.removeprefix("exp_").replace("_", " ").strip() or path.stem)
     secs = len(rows) * loop / 1000.0
     return {"path": path, "label": label, "when": when, "rows": len(rows),
             "duration": secs, "face": 100.0 * faces / max(len(rows), 1),
-            "loop": loop}
+            "loop": loop, "build": build or "-"}
 
 
 class LibraryPanel(tk.Frame):
@@ -121,7 +127,7 @@ class LibraryPanel(tk.Frame):
                 continue                                 # unreadable, skip it
         for d in sorted(found, key=lambda d: d["when"], reverse=True):
             item = self.tree.insert("", "end", values=(
-                d["label"], f"{d['when']:%m-%d %H:%M}", d["rows"],
+                d["label"], f"{d['when']:%m-%d %H:%M}", d["build"], d["rows"],
                 f"{d['duration']:.0f}s", f"{d['face']:.0f}%",
                 f"{d['loop']:.1f}ms"))
             self.items[item] = d

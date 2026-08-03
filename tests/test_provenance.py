@@ -60,6 +60,29 @@ def test_only_leading_comments_are_provenance(tmp_path):
     assert P.read(f) == {"commit": "abc1234"}
 
 
+def test_marks_are_read_from_anywhere_in_the_file(tmp_path):
+    """Markers sit mid-capture, unlike the provenance block which leads it."""
+    f = tmp_path / "m.csv"
+    f.write_text(P.header({"image": "abc12345"}) + _rows(3)
+                 + "# mark: turned away @ 412\n" + _rows(3)
+                 + "# mark: lights on @ 900\n")
+    assert P.marks(f) == [(412, "turned away"), (900, "lights on")]
+    assert P.read(f) == {"image": "abc12345"}, "a marker leaked into provenance"
+
+
+def test_marks_tolerate_a_missing_frame_number(tmp_path):
+    f = tmp_path / "m.csv"
+    f.write_text("# mark: no frame here\n" + _rows(2))
+    assert P.marks(f) == [(-1, "no frame here")]
+
+
+def test_a_capture_with_markers_still_parses_cleanly(tmp_path):
+    f = tmp_path / "m.csv"
+    f.write_text(_rows(4) + "# mark: something @ 2\n"
+                 + _rows(4).split("\n", 1)[1])       # rows only, no second header
+    assert len(T.load(f)) == 8
+
+
 def test_tag_prefers_the_image_over_the_commit():
     """The board runs what was flashed, not what was committed."""
     assert P.tag({"commit": "a1b2c3d", "image": "9f8e7d6c"}) == "9f8e7d6c"

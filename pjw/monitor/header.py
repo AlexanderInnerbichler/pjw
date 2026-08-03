@@ -57,18 +57,20 @@ class HeaderBar(tk.Frame):
             self.cards[key] = card
 
     # ----------------------------------------------------------------------
-    def show_source(self, source, status: str) -> None:
-        """Live is teal, replay is amber. Never leave this ambiguous."""
-        if source is None:
-            self.lbl_source.config(text="no source", fg=th.DIM)
-        elif source.kind == "replay":
-            self.lbl_source.config(text=f"▶ REPLAY  {source.label}",
-                                   fg=th.REPLAY)
+    def show_source(self, mode: str, name: str, status: str) -> None:
+        """Live is teal, a file is amber, offline is grey.
+
+        Never ambiguous: mistaking a recording for the board is the one error
+        this window must not invite."""
+        if mode == "live":
+            self.lbl_source.config(text=f"● LIVE  {status or name}", fg=th.LIVE)
+        elif mode == "file":
+            self.lbl_source.config(text=f"⏏ FILE  {name}", fg=th.REPLAY)
         else:
-            self.lbl_source.config(text=f"● LIVE  {status}", fg=th.LIVE)
+            self.lbl_source.config(text="○ OFFLINE  port released", fg=th.DIM)
 
     def refresh(self, st: State, live: bool) -> None:
-        d = st.last
+        d = st.current
         if not d:
             return
         if live and st.stale:

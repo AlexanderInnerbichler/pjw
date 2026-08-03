@@ -82,6 +82,33 @@ def header(meta: dict[str, str]) -> str:
     return "".join(f"{COMMENT} {k}: {v}\n" for k, v in meta.items())
 
 
+def marks(path: Path) -> list[tuple[int, str]]:
+    """(frame, note) for every marker stamped during recording.
+
+    Markers sit anywhere in the file, unlike the provenance block which only
+    leads it, so this scans the whole thing. They are what lets a run be
+    segmented offline instead of from memory - "she turned away around here"
+    is not a defensible way to cut a dataset."""
+    out: list[tuple[int, str]] = []
+    try:
+        for line in Path(path).read_text(errors="replace").splitlines():
+            line = line.strip()
+            if not line.startswith(COMMENT) or "mark:" not in line:
+                continue
+            note = line.split("mark:", 1)[1].strip()
+            frame = -1
+            if "@" in note:
+                note, _, tail = note.rpartition("@")
+                try:
+                    frame = int(tail.strip())
+                except ValueError:
+                    frame = -1
+            out.append((frame, note.strip()))
+    except OSError:
+        pass
+    return out
+
+
 def read(path: Path) -> dict[str, str]:
     """Provenance back out of a capture. Empty for files recorded before this."""
     meta: dict[str, str] = {}

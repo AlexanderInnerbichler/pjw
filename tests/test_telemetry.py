@@ -127,6 +127,24 @@ def test_dwell_ignores_gaps_with_no_face():
     assert sorted(T.dwell(rows)[3]) == [1, 2]
 
 
+def test_runner_up_pairs_counts_who_came_second():
+    """Not a confusion matrix - there is no ground truth on the board.
+
+    What it shows is which classes the model cannot separate, which is a
+    statement about the model rather than about any one frame."""
+    a = dict(zip(T.SCORE_KEYS, (5, 5, 5, 60, 20, 3, 2)))     # happy over sad
+    b = dict(zip(T.SCORE_KEYS, (5, 5, 5, 55, 30, 3, 2)))     # happy over sad
+    c = dict(zip(T.SCORE_KEYS, (5, 5, 5, 20, 60, 3, 2)))     # sad over happy
+    rows = [T.parse_line(_row(**s)) for s in (a, b, c)]
+    assert T.runner_up_pairs(rows) == {(3, 4): 2, (4, 3): 1}
+
+
+def test_runner_up_pairs_skips_captures_without_scores():
+    legacy = T.COLUMNS[:13]
+    rows = [T.parse_line(",".join(["0"] * 13), legacy)]
+    assert T.runner_up_pairs(rows) == {}
+
+
 def test_margin_is_winner_minus_runner_up():
     scores = dict(zip(T.SCORE_KEYS, (5, 5, 5, 60, 20, 3, 2)))
     row = T.parse_line(_row(emotion=3, **scores))

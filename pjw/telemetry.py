@@ -131,6 +131,25 @@ def margins(rows: list[Row]) -> list[int]:
     return out
 
 
+def runner_up_pairs(rows: list[Row]) -> dict[tuple[int, int], int]:
+    """How often each (winner, runner-up) pair occurs.
+
+    There is no ground truth on the board, so a confusion matrix is impossible.
+    This is the closest honest thing: not which classes the model gets wrong,
+    but which ones it cannot separate. A pair that dominates is two classes the
+    network is repeatedly torn between, which is a statement about the model
+    rather than about any individual frame."""
+    pairs: dict[tuple[int, int], int] = {}
+    for r in rows:
+        if not all(k in r for k in SCORE_KEYS):
+            continue
+        ranked = sorted(range(len(EMOTIONS)), key=lambda i: r[SCORE_KEYS[i]],
+                        reverse=True)
+        key = (ranked[0], ranked[1])
+        pairs[key] = pairs.get(key, 0) + 1
+    return pairs
+
+
 @dataclass
 class Stats:
     frames: int

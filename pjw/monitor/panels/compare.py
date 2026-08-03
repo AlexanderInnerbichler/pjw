@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
 
-from ... import report
+from ... import provenance, report
 from ... import telemetry as T
 from .. import theme as th
 from .. import widgets as W
@@ -66,6 +66,7 @@ class ComparePanel(tk.Frame):
         self.data_dir = data_dir
         self.slots: dict[str, tuple[Path, list[T.Row]] | None] = {"A": None,
                                                                  "B": None}
+        self.builds: dict[str, str] = {"A": "", "B": ""}
 
         head = tk.Frame(self, bg=th.BG)
         head.pack(fill="x", padx=th.S3, pady=(th.S2, 2))
@@ -75,6 +76,13 @@ class ComparePanel(tk.Frame):
         self.lbl_b.pack(side="left")
         self.btn_export = th.button(head, "Export comparison", self.export)
         self.btn_export.pack(side="right")
+
+        # Loud, because this is a mistake that has already been made: the first
+        # comparison run here was between two firmware revisions, and reported
+        # a 15 ms delta that mixed a real effect with a measurement change.
+        self.banner = tk.Label(self, text="", bg=th.BG, fg=th.BAD,
+                               font=th.F_MONO, anchor="w", justify="left")
+        self.banner.pack(fill="x", padx=th.S3)
 
         self.tree = ttk.Treeview(self, columns=("metric", "a", "b", "delta"),
                                  show="headings", style="T.Treeview", height=13)
@@ -96,14 +104,41 @@ class ComparePanel(tk.Frame):
     def load(self, slot: str, path: Path) -> None:
         rows = T.load(path)
         self.slots[slot] = (path, rows) if rows else None
+        self.builds[slot] = provenance.read(path).get("image", "")
         lbl = self.lbl_a if slot == "A" else self.lbl_b
         prefix = "A: " if slot == "A" else "     B: "
-        lbl.config(text=prefix + (path.stem if rows else f"{path.name} (empty)"))
+        build = self.builds[slot]
+        lbl.config(text=prefix + (path.stem if rows else f"{path.name} (empty)")
+                   + (f"  [{build}]" if build else "  [build unknown]"))
         self.refresh()
 
     def refresh(self, _st=None) -> None:
+        self._check_builds()
         self._fill()
         self._draw()
+
+    def _check_builds(self) -> None:
+        """Two captures from different firmware are not comparable.
+
+        Refusing to say so is how a measurement change gets reported as a
+        result. Unknown counts as suspect: the archived captures predate
+        provenance entirely."""
+        if not (self.slots["A"] and self.slots["B"]):
+            self.banner.config(text="")
+            return
+        a, b = self.builds["A"], self.builds["B"]
+        if a and b and a == b:
+            self.banner.config(text=f"✓ same firmware image ({a})", fg=th.OK)
+        elif a and b:
+            self.banner.config(
+                text=f"⚠ DIFFERENT FIRMWARE: A={a}  B={b} - differences below "
+                     f"mix a real effect with a change in what was measured",
+                fg=th.BAD)
+        else:
+            self.banner.config(
+                text="⚠ build unknown for one or both - recorded before "
+                     "provenance was written; treat deltas with suspicion",
+                fg=th.WARN)
 
     def _fill(self) -> None:
         for item in self.tree.get_children():

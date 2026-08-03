@@ -89,11 +89,24 @@ def markdown(rows: list[T.Row], label: str, csv_name: str,
     return "\n".join(L)
 
 
-def plot(rows: list[T.Row], label: str, out: Path) -> None:
+#: Screen figures are for looking at now; paper figures go in a document that
+#: is printed, where a dark background and a sans stack are both wrong.
+PAPER = {
+    "figure.facecolor": "white", "axes.facecolor": "white",
+    "font.family": "serif", "font.size": 10, "axes.grid": True,
+    "grid.alpha": 0.3, "axes.spines.top": False, "axes.spines.right": False,
+    "savefig.bbox": "tight",
+}
+
+
+def plot(rows: list[T.Row], label: str, out: Path, style: str = "screen") -> None:
     import matplotlib
     matplotlib.use("Agg")        # never touch Tk - this may run inside the monitor
     import matplotlib.pyplot as plt
     import statistics
+
+    if style == "paper":
+        plt.rcParams.update(PAPER)
 
     seen = T.usable(rows)
     fig, ax = plt.subplots(2, 2, figsize=(13, 8))
@@ -141,22 +154,35 @@ def plot(rows: list[T.Row], label: str, out: Path) -> None:
     fig.tight_layout()
     fig.savefig(out, dpi=140)
     plt.close(fig)
+    if style == "paper":
+        plt.rcdefaults()         # a process-wide setting; do not leak it
 
 
-def analyse(csv_path: Path, label: str) -> list[Path]:
+def write_markdown(csv_path: Path, label: str) -> Path:
+    """The summary alone - no figures, no matplotlib import.
+
+    Split out because the monitor used to draw a four-panel figure every time
+    a recording stopped, which costs an import and several seconds whether or
+    not anyone wanted a picture."""
     from . import provenance
 
     rows = T.load(csv_path)
     if not rows:
         raise ValueError(f"no usable rows in {csv_path}")
-    meta = provenance.read(csv_path)
     md = csv_path.with_suffix(".md")
-    md.write_text(markdown(rows, label, csv_path.name, meta), encoding="utf-8")
+    md.write_text(markdown(rows, label, csv_path.name,
+                           provenance.read(csv_path)), encoding="utf-8")
+    return md
+
+
+def analyse(csv_path: Path, label: str, style: str = "screen") -> list[Path]:
+    """Summary and figures. Figures are now an explicit request."""
+    md = write_markdown(csv_path, label)
     written = [md]
     try:
-        png = csv_path.with_suffix(".png")
-        plot(rows, label, png)
-        written.append(png)
+        out = csv_path.with_suffix(".svg" if style == "paper" else ".png")
+        plot(T.load(csv_path), label, out, style=style)
+        written.append(out)
     except Exception as e:                       # noqa: BLE001
         md.write_text(md.read_text(encoding="utf-8")
                       + f"\n> plots unavailable: {e}\n", encoding="utf-8")

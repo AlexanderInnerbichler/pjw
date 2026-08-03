@@ -149,6 +149,39 @@ def test_events_are_empty_without_the_columns():
     assert T.events(rows) == {"spin": [], "win": []}
 
 
+def test_spins_take_the_odds_from_the_spin_row_itself():
+    """The firmware adjusts the chance AFTER resolving a spin.
+
+    Checked against a real capture: chance 36 on the spin row, 37 on the next.
+    Reading the following row would report every spin at the wrong odds."""
+    seq = [(36, 0, 0), (36, 1, 0), (37, 1, 0), (35, 2, 1), (34, 2, 1)]
+    rows = [T.parse_line(_row(chance=c, spins=s, wins=w, emotion=3))
+            for c, s, w in seq]
+    spins = T.spins(rows)
+    assert [s.chance for s in spins] == [36, 35]
+    assert [s.won for s in spins] == [False, True]
+    assert all(s.emotion == 3 for s in spins)
+
+
+def test_spins_are_empty_when_nobody_played():
+    rows = [T.parse_line(_row(spins=0, wins=0)) for _ in range(5)]
+    assert T.spins(rows) == []
+
+
+def test_wilson_is_honest_about_small_samples():
+    """2 wins in 19 is not evidence of a 10.5% rate."""
+    lo, hi = T.wilson(2, 19)
+    assert lo < 5 and hi > 25, (lo, hi)
+    assert 0.0 <= lo <= hi <= 100.0
+    assert T.wilson(0, 0) == (0.0, 0.0)
+
+
+def test_wilson_narrows_as_the_sample_grows():
+    narrow = T.wilson(200, 1900)
+    wide = T.wilson(2, 19)
+    assert (narrow[1] - narrow[0]) < (wide[1] - wide[0]) / 3
+
+
 def test_runner_up_pairs_counts_who_came_second():
     """Not a confusion matrix - there is no ground truth on the board.
 

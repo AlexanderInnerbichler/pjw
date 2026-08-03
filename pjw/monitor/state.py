@@ -89,7 +89,12 @@ class State:
         self.source_name = Path(path).name
         self.cols = T.COLUMNS
         self.mode = FILE
-        self.cursor = 0
+        # Parked at the END, not the start. Every window ends at the cursor, so
+        # opening at row 0 meant Spins, Confusion and Timing all showed an
+        # empty capture until you scrubbed to the far side - a file with 19
+        # spins in it reported "no spins yet". At the end you see the whole
+        # thing, scrubbing back narrows it, and play rewinds.
+        self.cursor = len(rows) - 1
         self.following = False
         self.last_rx = 0.0
         self._cache = None
@@ -117,6 +122,33 @@ class State:
             if frame in by_frame:
                 out.append(by_frame[frame])
         return out
+
+    def segments(self) -> list[tuple[int, int, str]]:
+        """(start, end, label) for each stretch between markers.
+
+        A marker means "conditions changed here", so the rows between two of
+        them are one condition. This is what makes a within-session comparison
+        possible - bright light against dim in a single recording - which is
+        worth more than two recordings, because two recordings can differ by
+        firmware and this cannot."""
+        cuts = sorted(set(self.mark_indices()))
+        if not (cuts and self.rows):
+            return []
+        labels = {i: n for i, n in zip(self.mark_indices(),
+                                       (n for _f, n in self.marks))}
+        bounds = [0, *cuts, self.total]
+        out = []
+        for start, end in zip(bounds, bounds[1:]):
+            if end - start < 2:
+                continue
+            out.append((start, end, labels.get(start, "start")))
+        return out
+
+    def segment_at(self, index: int) -> tuple[int, int, str] | None:
+        for start, end, label in self.segments():
+            if start <= index < end:
+                return start, end, label
+        return None
 
     def mark_near(self, index: int, tolerance: int = 3) -> str:
         """The note for a marker at or near a row, for the readout."""

@@ -67,6 +67,8 @@ def build_parser() -> argparse.ArgumentParser:
     cap.add_argument("seconds", nargs="?", type=int, default=30)
     cap.add_argument("-o", "--out", type=Path, help="output file")
     cap.add_argument("-l", "--label", help="also write a full report with this label")
+    cap.add_argument("--follow", action="store_true",
+                     help="print rows live instead of recording a file")
 
     an = _add(sub, "analyse", "regenerate the report (md + plots) for a capture")
     an.add_argument("file", type=Path)
@@ -120,6 +122,10 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "check-image":
         flash.cmd_check_image(paths, args.file)
     elif args.cmd == "capture":
+        if args.follow:
+            shell.head("following CSV telemetry")
+            capture.follow()
+            return 0
         meta = provenance.snapshot(paths, repo=paths.repo)
         if args.label:
             meta["label"] = args.label

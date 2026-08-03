@@ -151,6 +151,50 @@ def events(rows: list[Row]) -> dict[str, list[int]]:
     return out
 
 
+@dataclass
+class Spin:
+    """One press of the button, and what the machine did about it."""
+
+    index: int
+    chance: int             # the odds actually used, in percent
+    won: bool
+    emotion: int            # -1 when no face cleared the gate
+    conf: int
+
+
+def spins(rows: list[Row]) -> list[Spin]:
+    """Every spin, with the odds and the face that were in play at the time.
+
+    The chance in a spin's own row is the value that spin was played at: the
+    firmware adjusts it *after* resolving, so it only changes on the following
+    row. Wins land on the same row as the spin that earned them. Both were
+    checked against a real capture rather than assumed."""
+    ev = events(rows)
+    wins = set(ev["win"])
+    out = []
+    for i in ev["spin"]:
+        r = rows[i]
+        out.append(Spin(index=i, chance=r.get("chance", 0), won=i in wins,
+                        emotion=r.get("emotion", -1), conf=r.get("conf", 0)))
+    return out
+
+
+def wilson(hits: int, total: int, z: float = 1.96) -> tuple[float, float]:
+    """A 95% confidence interval for a proportion, as percentages.
+
+    Present because this project will always have a small number of spins, and
+    "2 wins in 19" is not evidence of a 10.5% win rate - it is consistent with
+    anything from about 3% to 33%. Wilson rather than the normal approximation,
+    which is badly wrong at small n and near 0 or 1."""
+    if total <= 0:
+        return 0.0, 0.0
+    p = hits / total
+    denom = 1 + z * z / total
+    centre = (p + z * z / (2 * total)) / denom
+    margin = z * ((p * (1 - p) / total + z * z / (4 * total * total)) ** 0.5) / denom
+    return 100.0 * max(centre - margin, 0.0), 100.0 * min(centre + margin, 1.0)
+
+
 def runner_up_pairs(rows: list[Row]) -> dict[tuple[int, int], int]:
     """How often each (winner, runner-up) pair occurs.
 

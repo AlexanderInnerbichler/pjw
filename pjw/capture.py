@@ -25,6 +25,54 @@ def find_port() -> str | None:
     return None
 
 
+def follow(baud: int = 115200) -> int:
+    """Print rows as they arrive, until interrupted. No file, no GUI.
+
+    For watching the board while changing something on it - a settings toggle,
+    the lighting - without starting a window that would hold the port."""
+    try:
+        import serial
+    except ImportError:
+        shell.bad("pyserial not available", "use the model-zoo venv python")
+        return 0
+
+    port = find_port()
+    if not port:
+        shell.bad("no ST-LINK virtual COM port found")
+        return 0
+
+    from . import telemetry
+
+    shell.note(f"following {port} @{baud} - Ctrl-C to stop")
+    cols, n = telemetry.COLUMNS, 0
+    try:
+        with serial.Serial(port, baud, timeout=1) as ser:
+            while True:
+                line = ser.readline().decode("ascii", errors="replace").strip()
+                if not line:
+                    continue
+                if line.startswith("frame"):
+                    cols = tuple(c.strip() for c in line.split(","))
+                    continue
+                row = telemetry.parse_line(line, cols)
+                if not row:
+                    continue
+                n += 1
+                emotion = row.get("emotion", -1)
+                name = (telemetry.EMOTIONS[emotion] if emotion >= 0 else "-")
+                print(f"  {row.get('frame', 0):>8}  "
+                      f"loop {row.get('loop_us', 0) / 1000:6.1f}ms  "
+                      f"ui {row.get('ui_us', 0) / 1000:5.1f}ms  "
+                      f"{name:<9} {row.get('conf', 0):>3}%  "
+                      f"chance {row.get('chance', 0):>3}%  "
+                      f"{row.get('wins', 0)}/{row.get('spins', 0)}")
+    except KeyboardInterrupt:
+        shell.ok(f"stopped after {n} rows")
+    except Exception as e:                       # noqa: BLE001
+        shell.bad(f"serial error: {e}")
+    return n
+
+
 def record(seconds: int, out: Path, baud: int = 115200, meta=None) -> int:
     """Stream rows to `out` verbatim. Returns the number of data rows.
 

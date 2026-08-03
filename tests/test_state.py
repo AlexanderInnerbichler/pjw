@@ -121,12 +121,17 @@ def test_summary_is_recomputed_when_the_cursor_moves():
 
 
 # --- loading --------------------------------------------------------------
-def test_load_file_replaces_everything_and_parks_at_the_start(tmp_path):
+def test_load_file_replaces_everything_and_shows_the_whole_capture(tmp_path):
+    """Parked at the end, so the analysis panels are populated on open.
+
+    Opening at row 0 left every window ending at row 0: a capture with 19
+    spins in it reported "no spins yet" until you scrubbed to the far side."""
     st = _fed(20)
     st.load_file(_capture(tmp_path / "c.csv", 30))
     assert st.mode == FILE
-    assert st.total == 30 and st.cursor == 0
-    assert not st.following, "a loaded file must not chase its own end"
+    assert st.total == 30 and st.cursor == 29
+    assert len(st.upto()) == 30, "the panels would see an empty capture"
+    assert not st.following, "a loaded file must not chase a live stream"
 
 
 def test_load_file_reads_provenance(tmp_path):
@@ -169,6 +174,28 @@ def test_a_marker_for_a_frame_that_is_not_in_the_file_is_dropped(tmp_path):
     st = State()
     st.load_file(f)
     assert st.mark_indices() == []
+
+
+def test_markers_cut_a_capture_into_segments(tmp_path):
+    """Two segments of one recording cannot differ by firmware.
+
+    That makes a within-session comparison worth more than two files."""
+    f = tmp_path / "seg.csv"
+    f.write_text(",".join(T.COLUMNS) + "\n"
+                 + "\n".join(_line(frame=i) for i in range(30)) + "\n"
+                 + "# mark: lights on @ 10\n# mark: lights off @ 20\n")
+    st = State()
+    st.load_file(f)
+    assert st.segments() == [(0, 10, "start"), (10, 20, "lights on"),
+                             (20, 30, "lights off")]
+    assert st.segment_at(15) == (10, 20, "lights on")
+    assert st.segment_at(29) == (20, 30, "lights off")
+
+
+def test_a_capture_without_markers_has_no_segments(tmp_path):
+    st = State()
+    st.load_file(_capture(tmp_path / "plain.csv", 10))
+    assert st.segments() == [] and st.segment_at(3) is None
 
 
 def test_a_loaded_file_is_not_stale(tmp_path):

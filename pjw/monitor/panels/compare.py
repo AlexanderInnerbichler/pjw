@@ -67,6 +67,7 @@ class ComparePanel(tk.Frame):
         self.slots: dict[str, tuple[Path, list[T.Row]] | None] = {"A": None,
                                                                  "B": None}
         self.builds: dict[str, str] = {"A": "", "B": ""}
+        self.names: dict[str, str] = {"A": "", "B": ""}
 
         head = tk.Frame(self, bg=th.BG)
         head.pack(fill="x", padx=th.S3, pady=(th.S2, 2))
@@ -103,12 +104,22 @@ class ComparePanel(tk.Frame):
     # ----------------------------------------------------------------------
     def load(self, slot: str, path: Path) -> None:
         rows = T.load(path)
-        self.slots[slot] = (path, rows) if rows else None
-        self.builds[slot] = provenance.read(path).get("image", "")
+        self.set(slot, path.stem if rows else f"{path.name} (empty)", rows,
+                 provenance.read(path).get("image", ""), path)
+
+    def set(self, slot: str, name: str, rows: list[T.Row], build: str,
+            path: Path | None = None) -> None:
+        """Fill a slot from anything - a whole file or one segment of one.
+
+        Segments are the better comparison where they are available: two
+        stretches of a single recording cannot differ by firmware, which is the
+        confound the banner below exists to catch between files."""
+        self.slots[slot] = (path or Path(name), rows) if rows else None
+        self.names[slot] = name
+        self.builds[slot] = build
         lbl = self.lbl_a if slot == "A" else self.lbl_b
         prefix = "A: " if slot == "A" else "     B: "
-        build = self.builds[slot]
-        lbl.config(text=prefix + (path.stem if rows else f"{path.name} (empty)")
+        lbl.config(text=prefix + name
                    + (f"  [{build}]" if build else "  [build unknown]"))
         self.refresh()
 
@@ -127,7 +138,12 @@ class ComparePanel(tk.Frame):
             self.banner.config(text="")
             return
         a, b = self.builds["A"], self.builds["B"]
-        if a and b and a == b:
+        if a == b == "segment":
+            self.banner.config(
+                text="✓ two segments of one recording - same firmware, same "
+                     "session, so a difference here is a difference in "
+                     "conditions", fg=th.OK)
+        elif a and b and a == b:
             self.banner.config(text=f"✓ same firmware image ({a})", fg=th.OK)
         elif a and b:
             self.banner.config(

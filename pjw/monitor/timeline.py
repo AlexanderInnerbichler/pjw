@@ -27,9 +27,10 @@ HANDLE_W = 3
 
 
 class Timeline(tk.Frame):
-    def __init__(self, parent: tk.Misc, on_change=None):
+    def __init__(self, parent: tk.Misc, on_change=None, on_segment=None):
         super().__init__(parent, bg=th.CARD)
         self.on_change = on_change or (lambda: None)
+        self.on_segment = on_segment or (lambda _slot: None)
         self.playing = False
         self.speed = 4.0
         self._state: State | None = None
@@ -52,6 +53,14 @@ class Timeline(tk.Frame):
                            activeforeground=th.FG, font=th.F_TINY,
                            indicatoron=False, bd=0, padx=6, pady=3
                            ).pack(side="left", padx=(th.S2 if name == "1x" else 1, 0))
+
+        # Sending the segment under the cursor to a comparison slot. Only
+        # meaningful once a recording has markers in it, so it stays quiet
+        # until then.
+        self.btn_seg_b = th.button(bar, "→B", lambda: self.on_segment("B"))
+        self.btn_seg_b.pack(side="right", padx=(2, 0))
+        self.btn_seg_a = th.button(bar, "seg →A", lambda: self.on_segment("A"))
+        self.btn_seg_a.pack(side="right", padx=(th.S2, 0))
 
         self.btn_now = th.button(bar, "⤓ now", self.follow, th.LIVE)
         self.btn_now.pack(side="right")
@@ -227,6 +236,9 @@ class Timeline(tk.Frame):
         # Only meaningful when there is a live stream to catch up with.
         self.btn_now.config(fg=th.FAINT if following or (st and st.mode != LIVE)
                             else th.LIVE)
+        has_segments = bool(st and st.segments())
+        for btn in (self.btn_seg_a, self.btn_seg_b):
+            btn.config(fg=th.FG if has_segments else th.FAINT)
 
 
 def _clock(seconds: float) -> str:

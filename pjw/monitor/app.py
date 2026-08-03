@@ -35,6 +35,7 @@ from .panels.confusion import ConfusionPanel
 from .panels.emotion import EmotionPanel
 from .panels.library import LibraryPanel
 from .panels.live import LivePanel
+from .panels.spins import SpinsPanel
 from .panels.timing import TimingPanel
 from .recorder import Recorder
 from .state import FILE, LIVE, OFFLINE, State
@@ -96,7 +97,8 @@ class Monitor(tk.Tk):
 
         # --- fixed chrome claims its space before the tabs do -------------
         self._build_footer()
-        self.timeline = Timeline(self, on_change=self._on_scrub)
+        self.timeline = Timeline(self, on_change=self._on_scrub,
+                                 on_segment=self.send_segment)
         self.timeline.pack(side="bottom", fill="x", padx=th.S3, pady=(0, th.S1))
         self.timeline.attach(self.state)
 
@@ -107,12 +109,14 @@ class Monitor(tk.Tk):
         self.live = LivePanel(nb, colours)
         self.emotion = EmotionPanel(nb, colours)
         self.confusion = ConfusionPanel(nb, colours)
+        self.spins = SpinsPanel(nb, colours)
         self.timing = TimingPanel(nb)
         self.library = LibraryPanel(nb, DATA_DIR, self.load_file,
                                     self._send_to_slot)
         self.compare = ComparePanel(nb, colours, DATA_DIR)
         for panel, name in ((self.live, "Live"), (self.emotion, "Emotion"),
                             (self.confusion, "Confusion"),
+                            (self.spins, "Spins"),
                             (self.timing, "Timing"), (self.library, "Library"),
                             (self.compare, "Compare")):
             nb.add(panel, text=name)
@@ -151,6 +155,8 @@ class Monitor(tk.Tk):
 
         th.button(self.footer, "Reset", self.reset
                   ).pack(side="left", padx=(th.S3, 0))
+        th.button(self.footer, "⧉ Shot", self.screenshot
+                  ).pack(side="left", padx=(th.S1, 0))
         self.lbl_rec = tk.Label(self.footer, text="", bg=th.BG, fg=th.DIM,
                                 font=th.F_MONO)
         self.lbl_rec.pack(side="right")
@@ -265,6 +271,19 @@ class Monitor(tk.Tk):
 
     def _send_to_slot(self, slot: str, path: Path) -> None:
         self.compare.load(slot, path)
+        self.nb.select(self.compare)
+
+    def send_segment(self, slot: str) -> None:
+        """Send the marked stretch under the cursor to a comparison slot."""
+        segment = self.state.segment_at(self.state.cursor)
+        if segment is None:
+            self.lbl_rec.config(
+                text="no segment here - segments come from markers (M)",
+                fg=th.WARN)
+            return
+        start, end, label = segment
+        self.compare.set(slot, f"{self.state.source_name or 'live'}: {label}",
+                         self.state.rows[start:end], "segment")
         self.nb.select(self.compare)
 
     def _on_scrub(self) -> None:
@@ -394,6 +413,27 @@ class Monitor(tk.Tk):
         self.state.reset()
         self.timeline.attach(self.state)
         self.lbl_rec.config(text="stats reset", fg=th.DIM)
+
+    def screenshot(self) -> None:
+        """The window as a PNG, for slides.
+
+        A grab of the screen region rather than a canvas dump, because the
+        window is a dozen widgets and Tk can only export one canvas at a
+        time."""
+        try:
+            from PIL import ImageGrab
+        except ImportError:
+            self.lbl_rec.config(text="screenshots need Pillow (pip install pillow)",
+                                fg=th.WARN)
+            return
+        self.update_idletasks()
+        box = (self.winfo_rootx(), self.winfo_rooty(),
+               self.winfo_rootx() + self.winfo_width(),
+               self.winfo_rooty() + self.winfo_height())
+        out = DATA_DIR / f"monitor_{datetime.now():%Y%m%d_%H%M%S}.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ImageGrab.grab(box).save(out)
+        self.lbl_rec.config(text=f"saved {out.name}", fg=th.OK)
 
     # ----------------------------------------------------------- persistence
     #: Window geometry and the last tab, remembered between runs. This is host

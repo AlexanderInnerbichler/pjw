@@ -39,15 +39,39 @@ class ConfusionPanel(tk.Frame):
         self.grid_canvas = tk.Canvas(self, bg=th.PLOT, highlightthickness=0)
         self.grid_canvas.pack(fill="both", expand=True, padx=th.S3,
                               pady=(th.S1, th.S2))
+        self.grid_canvas.bind("<Motion>", self._hover)
+        self.grid_canvas.bind("<Leave>", lambda _e: self.hint.config(text=""))
+        self._cells: dict[tuple[int, int], int] = {}
+        self._cell_px = CELL
 
+        self.hint = th.caption(self, "", font=th.F_MONO, fg=th.FG)
+        self.hint.pack(anchor="w", padx=th.S3)
         self.summary = th.caption(self, "", font=th.F_MONO)
         self.summary.pack(anchor="w", padx=th.S3, pady=(0, th.S3))
 
     def refresh(self, st: State) -> None:
         rows = T.usable(st.window(None))
         pairs = T.runner_up_pairs(rows)
+        self._cells = pairs
         self._draw(pairs)
         self._summarise(pairs, rows)
+
+    def _hover(self, event) -> None:
+        """Which pair is under the pointer, and what it means."""
+        if not self._cells:
+            return
+        j = int((event.x - LABEL_W) // self._cell_px)
+        i = int((event.y - TOP_H) // self._cell_px)
+        n = len(T.EMOTIONS)
+        if not (0 <= i < n and 0 <= j < n) or i == j:
+            self.hint.config(text="")
+            return
+        count = self._cells.get((i, j), 0)
+        total = sum(v for (w, _x), v in self._cells.items() if w == i) or 1
+        self.hint.config(
+            text=f"{T.EMOTIONS[i]} won with {T.EMOTIONS[j]} second: "
+                 f"{count} frames - {100.0 * count / total:.0f}% of the times "
+                 f"{T.EMOTIONS[i]} won")
 
     def _draw(self, pairs: dict[tuple[int, int], int]) -> None:
         if not pairs:
@@ -58,6 +82,7 @@ class ConfusionPanel(tk.Frame):
         n = len(T.EMOTIONS)
         cell = min(CELL, max((w - LABEL_W) // n, 18),
                    max((h - TOP_H - 18) // n, 18))
+        self._cell_px = cell                     # the hover maths needs this
         top = max(pairs.values())
 
         for j, name in enumerate(T.EMOTIONS):

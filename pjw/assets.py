@@ -69,7 +69,7 @@ try:
 except ImportError as e:
     sys.exit(f"needs Pillow and numpy in the venv ({e})")
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 SRC_DIR = REPO / "assets" / "symbols"
 OUT = REPO / "firmware" / "STM32N6-FaceDetection" / "MiniSlotMachine" / "Src" / "msm_assets_data.c"
 
@@ -198,8 +198,13 @@ def emit_array(f, ident: str, px: list[int], per_line: int = 12):
     f.write("};\n\n")
 
 
-def main() -> int:
-    argv = sys.argv
+def main(argv: list[str] | None = None, repo: Path | None = None) -> int:
+    global SRC_DIR, OUT
+    if repo is not None:
+        SRC_DIR = repo / "assets" / "symbols"
+        OUT = (repo / "firmware" / "STM32N6-FaceDetection" / "MiniSlotMachine"
+               / "Src" / "msm_assets_data.c")
+    argv = list(argv) if argv is not None else sys.argv
     size = int(argv[argv.index("--size") + 1]) if "--size" in argv else DEFAULT_SIZE
     want_mask = "--no-mask" not in argv
     want_dither = "--no-dither" not in argv

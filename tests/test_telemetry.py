@@ -1,0 +1,123 @@
+"""Tests for the telemetry schema and statistics.
+
+These exist because of two specific bugs that shipped and were quoted at a
+reader before anyone noticed:
+
+  - columns were matched by POSITION, so inserting ui_us ahead of loop_us made
+    every tool silently report the render time as the loop time. A capture was
+    described as "29 ms loops, 33 fps" when the board was doing 71 ms and 14.
+  - the firmware header and the host's column tuple drifted to 20 vs 13 entries.
+
+Both are one assertion each. Neither needs a board.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pjw import telemetry as T                                   # noqa: E402
+
+FIRMWARE_PERF = (Path(__file__).resolve().parents[2]
+                 / "firmware" / "STM32N6-FaceDetection"
+                 / "MiniSlotMachine" / "Src" / "msm_perf.c")
+
+
+def _row(**over) -> str:
+    base = dict(zip(T.COLUMNS, [0] * len(T.COLUMNS)))
+    base.update(over)
+    return ",".join(str(base[c]) for c in T.COLUMNS)
+
+
+# --- the bug that started all this ----------------------------------------
+def test_columns_match_the_firmware_header():
+    """The host schema must equal the header the board actually prints."""
+    src = FIRMWARE_PERF.read_text(errors="replace")
+    start = src.index('printf("frame')
+    header = "".join(
+        part for part in
+        __import__("re").findall(r'"([^"]*)"', src[start:src.index("header = 1")])
+    ).replace("\\r\\n", "")
+    assert tuple(header.split(",")) == T.COLUMNS, (
+        "firmware header and telemetry.COLUMNS disagree - this is the drift "
+        "that made the tools report ui_us as loop_us")
+
+
+def test_format_string_has_one_spec_per_column():
+    src = FIRMWARE_PERF.read_text(errors="replace")
+    seg = src[src.index('printf("%lu'):]
+    fmt = "".join(__import__("re").findall(r'"([^"]*)"', seg[:seg.index("(unsigned")]))
+    assert fmt.count("%") == len(T.COLUMNS)
+
+
+def test_named_lookup_survives_column_insertion():
+    """A row is read by name, so an extra column cannot shift the others."""
+    shifted = ("frame", "faces", "det_us", "crop_us", "emo_us",
+               "NEW", "ui_us", "loop_us", "fps_x100")
+    row = T.parse_line("1,2,3,4,5,999,6,7,800", shifted)
+    assert row["ui_us"] == 6 and row["loop_us"] == 7
+
+
+def test_parse_rejects_wrong_width():
+    assert T.parse_line("1,2,3", T.COLUMNS) is None
+    assert T.parse_line("not,a,number" + ",0" * (len(T.COLUMNS) - 3)) is None
+
+
+def test_load_prefers_the_boards_own_header(tmp_path):
+    """A capture that starts mid-stream falls back; one with a header trusts it."""
+    f = tmp_path / "c.csv"
+    f.write_text("frame,faces,loop_us\n1,1,66000\n")
+    rows = T.load(f)
+    assert rows == [{"frame": 1, "faces": 1, "loop_us": 66000}]
+
+
+# --- statistics -----------------------------------------------------------
+def test_celebrations_are_excluded_not_averaged():
+    rows = [T.parse_line(_row(ui_us=22000, loop_us=66000)) for _ in range(10)]
+    rows.append(T.parse_line(_row(ui_us=900000, loop_us=900000)))
+    s = T.summarise(rows)
+    assert s.celebrations == 1
+    assert s.median_us["loop_us"] == pytest.approx(66.0)
+
+
+def test_dwell_counts_runs_not_frames():
+    seq = [3, 3, 3, 4, 3, 3]           # happy x3, sad x1, happy x2
+    rows = [T.parse_line(_row(emotion=e)) for e in seq]
+    runs = T.dwell(rows)
+    assert sorted(runs[3]) == [2, 3]
+    assert runs[4] == [1]
+
+
+def test_dwell_ignores_gaps_with_no_face():
+    rows = [T.parse_line(_row(emotion=e)) for e in (3, 3, -1, -1, 3)]
+    assert sorted(T.dwell(rows)[3]) == [1, 2]
+
+
+def test_margin_is_winner_minus_runner_up():
+    scores = dict(zip(T.SCORE_KEYS, (5, 5, 5, 60, 20, 3, 2)))
+    row = T.parse_line(_row(emotion=3, **scores))
+    assert T.margins([row]) == [40]
+
+
+def test_tie_fraction_flags_near_ties():
+    tie = dict(zip(T.SCORE_KEYS, (0, 0, 0, 31, 29, 0, 0)))
+    clear = dict(zip(T.SCORE_KEYS, (0, 0, 0, 80, 5, 0, 0)))
+    rows = [T.parse_line(_row(emotion=3, **tie)),
+            T.parse_line(_row(emotion=3, **clear))]
+    assert T.summarise(rows).tie_fraction == pytest.approx(50.0)
+
+
+def test_summarise_handles_a_capture_with_no_faces():
+    rows = [T.parse_line(_row(emotion=-1, loop_us=66000)) for _ in range(5)]
+    s = T.summarise(rows)
+    assert s.share == {} and s.margins == [] and s.fps == pytest.approx(1000 / 66)
+
+
+def test_summarise_tolerates_legacy_13_column_captures():
+    """Firmware predating the score columns must still analyse."""
+    legacy = T.COLUMNS[:13]
+    rows = [T.parse_line(",".join(["0"] * 13), legacy) for _ in range(3)]
+    s = T.summarise(rows)
+    assert s.margins == []          # no score columns, so no margin to report

@@ -1,0 +1,214 @@
+"""Where everything lives.
+
+Every path the tool needs is resolved here, in this order:
+
+    1. an explicit entry in pjw.toml
+    2. the PJW_* environment variable
+    3. discovery - globbing the usual install locations, newest first
+
+Nothing is hardcoded to one machine. The previous version pinned five absolute
+paths into the source, which meant the tool ran on exactly one laptop; for a
+project whose whole point is that someone else can reproduce it, that was the
+most exposed weakness in the repository.
+
+`pjw doctor` prints what it resolved and where each answer came from, so a
+wrong path is visible rather than mysterious.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+try:                                     # 3.11+; the venv is 3.12
+    import tomllib
+except ModuleNotFoundError:              # pragma: no cover
+    tomllib = None
+
+REPO = Path(__file__).resolve().parents[2]
+CONFIG_NAME = "pjw.toml"
+
+#: Where each tool is normally installed. Globs, newest match wins.
+_SEARCH = {
+    "cubeide": [
+        r"C:\ST\STM32CubeIDE*\STM32CubeIDE\stm32cubeide.exe",
+        r"C:\Program Files\STMicroelectronics\STM32CubeIDE*\STM32CubeIDE\stm32cubeide.exe",
+        "/opt/st/stm32cubeide*/stm32cubeide",
+    ],
+    "programmer": [
+        r"C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe",
+        r"C:\Program Files (x86)\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe",
+        "/opt/stm32cubeprog/bin/STM32_Programmer_CLI",
+    ],
+    "signer": [
+        r"C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin\STM32_SigningTool_CLI.exe",
+        "/opt/stm32cubeprog/bin/STM32_SigningTool_CLI",
+    ],
+    "modelzoo": [
+        str(Path.home() / "Desktop" / "stm32ai-modelzoo-services"),
+        str(Path.home() / "stm32ai-modelzoo-services"),
+        str(REPO.parent / "stm32ai-modelzoo-services"),
+    ],
+}
+
+PROJECT = "STM32N6570-DK_GettingStarted_FaceDetection"
+DEPLOY_CFG = "deployment_fd_n6_blazeface.yaml"
+EXTLOADER_NAME = "MX66UW1G45G_STM32N6570-DK.stldr"
+REQUIRED_PAYLOAD_OFFSET = 0x400          # see NOTES.md, the -align rule
+
+
+def _newest(patterns: list[str]) -> Path | None:
+    """Newest match across the patterns - never pin a version number.
+
+    CubeIDE self-updates (the folder still says 1.16.0 while the platform is
+    Eclipse 4.33), so globbing and taking the newest is the only thing that
+    keeps working across updates."""
+    hits: list[Path] = []
+    for pat in patterns:
+        p = Path(pat)
+        if any(ch in pat for ch in "*?"):
+            anchor = p.anchor or "."
+            rel = str(p.relative_to(p.anchor)) if p.anchor else pat
+            hits += list(Path(anchor).glob(rel))
+        elif p.exists():
+            hits.append(p)
+    return sorted(hits, reverse=True)[0] if hits else None
+
+
+@dataclass
+class Paths:
+    """Resolved locations, with a note on how each was found."""
+
+    repo: Path
+    firmware: Path
+    modelzoo: Path | None
+    cubeide: Path | None
+    programmer: Path | None
+    signer: Path | None
+    workspace: Path
+    source: dict[str, str] = field(default_factory=dict)
+
+    # --- derived: the model-zoo build copy ---------------------------------
+    @property
+    def buildcopy(self) -> Path:
+        return self.modelzoo / "application_code" / "face_detection" / "STM32N6"
+
+    @property
+    def project_dir(self) -> Path:
+        return self.buildcopy / "Application" / "STM32N6570-DK" / "STM32CubeIDE"
+
+    @property
+    def out(self) -> Path:
+        return self.project_dir / "ModelZoo"
+
+    @property
+    def signed_app(self) -> Path:
+        return self.out / f"{PROJECT}_signed.bin"
+
+    @property
+    def elf(self) -> Path:
+        return self.out / f"{PROJECT}.elf"
+
+    @property
+    def venv_python(self) -> Path:
+        return self.modelzoo / ".venv" / "Scripts" / "python.exe"
+
+    @property
+    def extloader(self) -> Path | None:
+        return self.programmer.parent / "ExternalLoader" / EXTLOADER_NAME if self.programmer else None
+
+    @property
+    def objcopy(self) -> Path | None:
+        return _plugin(self.cubeide, "*gnu-tools-for-stm32*",
+                       Path("tools") / "bin" / "arm-none-eabi-objcopy.exe")
+
+    @property
+    def gdb(self) -> Path | None:
+        return _plugin(self.cubeide, "*gnu-tools-for-stm32*",
+                       Path("tools") / "bin" / "arm-none-eabi-gdb.exe")
+
+    @property
+    def gdbserver(self) -> Path | None:
+        return _plugin(self.cubeide, "*stlink-gdb-server*",
+                       Path("tools") / "bin" / "ST-LINK_gdbserver.exe")
+
+    @property
+    def data(self) -> Path:
+        return self.repo / "docs" / "data"
+
+
+def _plugin(cubeide: Path | None, pattern: str, rel: Path) -> Path | None:
+    """An executable inside a CubeIDE plugin directory, newest plugin first."""
+    if not cubeide:
+        return None
+    for d in sorted((cubeide.parent / "plugins").glob(pattern), reverse=True):
+        exe = d / rel
+        if exe.exists():
+            return exe
+    return None
+
+
+def _load_toml(repo: Path) -> dict:
+    for candidate in (repo / CONFIG_NAME, repo / "tools" / CONFIG_NAME):
+        if candidate.exists() and tomllib:
+            with candidate.open("rb") as f:
+                return tomllib.load(f).get("paths", {})
+    return {}
+
+
+def load(repo: Path | None = None) -> Paths:
+    repo = repo or REPO
+    toml = _load_toml(repo)
+    source: dict[str, str] = {}
+
+    def resolve(key: str, env: str) -> Path | None:
+        if key in toml:
+            source[key] = f"{CONFIG_NAME}"
+            return Path(toml[key]).expanduser()
+        if os.environ.get(env):
+            source[key] = f"${env}"
+            return Path(os.environ[env]).expanduser()
+        found = _newest(_SEARCH.get(key, []))
+        if found is None and key in ("programmer", "signer", "cubeide"):
+            which = shutil.which(Path(_SEARCH[key][0]).name)
+            if which:
+                source[key] = "PATH"
+                return Path(which)
+        source[key] = "discovered" if found else "NOT FOUND"
+        return found
+
+    ws = toml.get("workspace") or os.environ.get("PJW_WORKSPACE")
+    return Paths(
+        repo=repo,
+        firmware=repo / "firmware" / "STM32N6-FaceDetection",
+        modelzoo=resolve("modelzoo", "PJW_MODELZOO"),
+        cubeide=resolve("cubeide", "PJW_CUBEIDE"),
+        programmer=resolve("programmer", "PJW_PROGRAMMER"),
+        signer=resolve("signer", "PJW_SIGNER"),
+        # a build workspace is scratch; keep it short, Windows path limits bite
+        workspace=Path(ws).expanduser() if ws else Path(
+            os.environ.get("TEMP", "/tmp")) / "pjw_ws",
+        source=source,
+    )
+
+
+def example_toml() -> str:
+    return (
+        "# Drop this next to the repository root as pjw.toml to override\n"
+        "# anything the tool cannot discover on your machine.\n"
+        "[paths]\n"
+        '# modelzoo   = "D:/work/stm32ai-modelzoo-services"\n'
+        '# cubeide    = "D:/ST/STM32CubeIDE/stm32cubeide.exe"\n'
+        '# programmer = "D:/ST/Programmer/bin/STM32_Programmer_CLI.exe"\n'
+        '# signer     = "D:/ST/Programmer/bin/STM32_SigningTool_CLI.exe"\n'
+        '# workspace  = "C:/m/ws_pjw"\n'
+    )
+
+
+if __name__ == "__main__":          # pragma: no cover - manual check
+    p = load()
+    for k in ("modelzoo", "cubeide", "programmer", "signer"):
+        print(f"{k:11} {getattr(p, k)}   [{p.source.get(k)}]")
+    sys.exit(0)

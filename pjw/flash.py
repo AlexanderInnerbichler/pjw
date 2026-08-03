@@ -1,0 +1,143 @@
+"""Programming the board.
+
+Every write passes `-el`. Writing external flash without the external loader
+fails mid-sector and WEDGES the flash controller: every later write, including
+ones that worked seconds earlier, then fails with "failed to erase memory", and
+the only recovery is unplugging the USB cable. See NOTES.md.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import image, shell
+from .config import Paths
+
+#: label, file (relative to a resolver), address. None address = baked into the hex.
+FLASH_MAP = (
+    ("signed app",       "signed_app",       "0x70100000"),
+    ("detector weights", "detector_weights", "0x70380000"),
+    ("ecblob",           "ecblob",           "0x71380000"),
+    ("FSBL",             "fsbl",             None),
+)
+
+
+def _resolve(paths: Paths, key: str) -> Path:
+    return {
+        "signed_app": paths.signed_app,
+        "detector_weights": paths.buildcopy / "Model" / "STM32N6570-DK"
+                            / "network_atonbuf.xSPI2.bin",
+        "ecblob": paths.out / "ecblob.bin",
+        "fsbl": paths.buildcopy / "FSBL" / "ai_fsbl.hex",
+        "emotion_weights": paths.firmware / "Model" / "STM32N6570-DK"
+                           / "emotion_data.hex",
+        "stock": paths.firmware / "Binary" / "STM32N6570-DK"
+                 / "STM32N6570-DK_GettingStarted_FaceDetection.hex",
+    }[key]
+
+
+def dev_mode(paths: Paths) -> str | None:
+    """Board identification string, or None if the debug port is closed.
+
+    In boot-from-flash the port is closed and "Unable to get core ID" is
+    expected, not a fault."""
+    if not paths.programmer:
+        return None
+    rc, out = shell.run([paths.programmer, "-c", "port=swd", "mode=HOTPLUG"],
+                        timeout=40)
+    return out if "Device ID" in out else None
+
+
+def require_dev_mode(paths: Paths) -> bool:
+    if not shell.require(paths.programmer, "STM32_Programmer_CLI"):
+        return False
+    out = dev_mode(paths)
+    if not out:
+        shell.bad("cannot reach the core",
+                  "boot switch RIGHT (dev mode), then UNPLUG and REPLUG USB")
+        shell.note("in boot-from-flash the debug port is closed - that is normal")
+        return False
+    shell.ok("core reachable - dev mode")
+    return True
+
+
+def program(paths: Paths, file: Path, addr: str | None, label: str) -> bool:
+    if not file.exists():
+        shell.bad(f"{label}: missing {file.name}", "run: pjw build")
+        return False
+
+    cmd = [paths.programmer, "-c", "port=swd", "mode=HOTPLUG", "-hardRst",
+           "-el", paths.extloader, "-w", file]
+    if addr:
+        cmd.append(addr)
+    rc, out = shell.run(cmd, timeout=300)
+
+    if "Download verified successfully" in out or "File download complete" in out:
+        shell.ok(f"{label} -> {addr or 'address in file'}")
+        return True
+    shell.bad(f"{label}: programming failed")
+    for line in out.splitlines():
+        if any(k in line for k in ("Error", "failed", "not found")):
+            shell.note(line.strip())
+    return False
+
+
+def _flash(paths: Paths, entries, title: str) -> None:
+    shell.head(title)
+    if not require_dev_mode(paths):
+        return
+
+    if any(k == "signed_app" for _l, k, _a in entries):
+        # Two guards, both refusing rather than warning - see image.py
+        if not image.check_aligned(paths.signed_app):
+            shell.bad("refusing to flash - the image would not boot")
+            return
+        if not image.check_fresh(paths):
+            shell.bad("refusing to flash - you would not be flashing what you built")
+            return
+
+    all_ok = all(program(paths, _resolve(paths, key), addr, label)
+                 for label, key, addr in entries)
+    print()
+    if all_ok:
+        shell.ok("all regions verified")
+        print("  NEXT: boot switch LEFT, power-cycle.")
+    else:
+        shell.bad("at least one region failed - do not expect the board to boot")
+
+
+def cmd_flash(paths: Paths) -> None:
+    _flash(paths, FLASH_MAP, "FULL four-region flash (app, weights, ecblob, FSBL)")
+
+
+def cmd_flash_app(paths: Paths) -> None:
+    shell.note("keeping the FSBL currently in flash")
+    _flash(paths, [e for e in FLASH_MAP if e[0] != "FSBL"],
+           "flash app + weights + ecblob (FSBL untouched)")
+
+
+def cmd_flash_emotion(paths: Paths) -> None:
+    shell.head("flash emotion weights @0x70400000")
+    if require_dev_mode(paths):
+        program(paths, _resolve(paths, "emotion_weights"), None,
+                "emotion weights (address baked into the hex)")
+
+
+def cmd_stock(paths: Paths) -> None:
+    """ST's prebuilt image - the hardware/software bisect."""
+    shell.head("flash ST's known-good prebuilt image")
+    if not require_dev_mode(paths):
+        return
+    shell.note("self-contained (FSBL + app + detector weights); leaves 0x70400000")
+    if program(paths, _resolve(paths, "stock"), None, "ST prebuilt image"):
+        print("  NEXT: switch LEFT + power-cycle. Face detection appearing means")
+        print("        the BOARD is fine and any failure of our build is software.")
+
+
+def cmd_check_image(paths: Paths, target: Path | None = None) -> None:
+    shell.head("signed image alignment check")
+    path = target or paths.signed_app
+    if image.check_aligned(path):
+        image.check_fresh(paths)
+    else:
+        shell.note("payload MUST start at 0x400; 0x240 means the sign command "
+                   "lacks -align")

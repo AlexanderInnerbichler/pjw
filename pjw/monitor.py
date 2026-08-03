@@ -50,7 +50,7 @@ try:
 except ImportError:  # pragma: no cover
     raise SystemExit("pyserial missing - run with the model-zoo venv python")
 
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(__file__).resolve().parents[2]
 DATA_DIR = REPO / "docs" / "data"
 
 BG = "#1e1e24"
@@ -62,21 +62,17 @@ GRID = "#33333d"
 CARD = "#26262e"
 BTN = "#33333d"
 
-FIELDS = ("frame", "faces", "det_us", "crop_us", "emo_us", "ui_us", "loop_us",
-          "fps_x100", "emotion", "conf", "chance", "spins", "wins",
-          "s_angry", "s_disgust", "s_fear", "s_happy", "s_sad",
-          "s_surprise", "s_neutral")
+# The schema is NOT redefined here. It lives in telemetry.py, is checked
+# against the firmware's own header by a test, and is imported by every tool
+# that reads a row - which is the fix for the drift that twice had the tools
+# reporting one column's value under another column's name.
+from . import report, telemetry as T
 
-SCORE_KEYS = ("s_angry", "s_disgust", "s_fear", "s_happy", "s_sad",
-              "s_surprise", "s_neutral")
-
-# A win celebration blocks the superloop by design and lands as one ~900 ms
-# ui_us sample; including those in the averages describes nothing actionable.
-CELEBRATION_US = 200_000
-
-EMO_NAMES = ("angry", "disgust", "fear", "happy", "sad", "surprise", "neutral")
-EMO_COLS = ("#e0575b", "#a86fd0", "#8e7cc3", "#4ec9b0",
-            "#5a8ad6", "#e0a458", "#6f6f7d")
+FIELDS = T.COLUMNS
+SCORE_KEYS = T.SCORE_KEYS
+CELEBRATION_US = T.CELEBRATION_US
+EMO_NAMES = T.EMOTIONS
+EMO_COLS = report.EMO_COLOURS
 
 
 def find_vcp() -> str | None:
@@ -504,8 +500,7 @@ class Monitor(tk.Tk):
             self.lbl_rec.config(text=f"analysing {self.rec_rows} rows...")
             self.update_idletasks()
             try:
-                import pjw_experiment
-                pjw_experiment.analyse(self.rec_path, self.exp_label)
+                report.analyse(self.rec_path, self.exp_label)
                 self.lbl_rec.config(
                     text=f"{self.rec_rows} rows, {secs:.0f}s -> "
                          f"{self.rec_path.stem}.csv/.md/.png", fg=ACC)
@@ -558,11 +553,11 @@ class Monitor(tk.Tk):
         self.destroy()
 
 
-def main():
+def main(argv: list[str] | None = None):
     ap = argparse.ArgumentParser(description="Live FER telemetry monitor")
     ap.add_argument("--port", help="serial port (default: auto-detect ST-LINK VCP)")
     ap.add_argument("--baud", type=int, default=115200)
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     Monitor(a.port, a.baud).mainloop()
 
 

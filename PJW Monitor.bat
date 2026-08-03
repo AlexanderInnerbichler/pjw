@@ -10,7 +10,7 @@ setlocal
 
 set "VENV_PY=C:\Users\alexi\Desktop\stm32ai-modelzoo-services\.venv\Scripts\pythonw.exe"
 set "VENV_PY_CONSOLE=C:\Users\alexi\Desktop\stm32ai-modelzoo-services\.venv\Scripts\python.exe"
-set "MONITOR=%~dp0pjw_monitor.py"
+set "MONITOR=%~dp0pjw.py"
 
 if not exist "%MONITOR%" (
   echo ERROR: cannot find "%MONITOR%"
@@ -20,9 +20,9 @@ if not exist "%MONITOR%" (
 
 REM pythonw.exe launches without a console window; fall back to python.exe
 if exist "%VENV_PY%" (
-  start "" "%VENV_PY%" "%MONITOR%" %*
+  start "" "%VENV_PY%" "%MONITOR%" monitor %*
 ) else if exist "%VENV_PY_CONSOLE%" (
-  start "" "%VENV_PY_CONSOLE%" "%MONITOR%" %*
+  start "" "%VENV_PY_CONSOLE%" "%MONITOR%" monitor %*
 ) else (
   echo ERROR: no Python found in the model-zoo venv:
   echo   %VENV_PY_CONSOLE%

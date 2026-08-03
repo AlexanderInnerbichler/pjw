@@ -1,0 +1,8 @@
+# Copy to the repository root as pjw.toml and uncomment what the tool cannot
+# find on your machine. `pjw config` shows what it resolved and from where.
+[paths]
+# modelzoo   = "D:/work/stm32ai-modelzoo-services"
+# cubeide    = "D:/ST/STM32CubeIDE/stm32cubeide.exe"
+# programmer = "D:/ST/Programmer/bin/STM32_Programmer_CLI.exe"
+# signer     = "D:/ST/Programmer/bin/STM32_SigningTool_CLI.exe"
+# workspace  = "C:/m/ws_pjw"

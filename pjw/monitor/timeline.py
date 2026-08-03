@@ -15,11 +15,14 @@ from __future__ import annotations
 import tkinter as tk
 
 from .. import report
+from .. import telemetry as T
 from . import theme as th
 from .state import FILE, LIVE, State
 
 SPEEDS = (("1x", 1.0), ("4x", 4.0), ("16x", 16.0), ("max", 0.0))
-TRACK_H = 26
+TRACK_H = 38
+BAND_H = 22                          # emotion colour per frame
+LANE_Y = BAND_H + 2                  # spins, wins and markers below it
 HANDLE_W = 3
 
 
@@ -55,6 +58,9 @@ class Timeline(tk.Frame):
         self.lbl_pos = tk.Label(bar, text="--", bg=th.CARD, fg=th.DIM,
                                 font=th.F_MONO)
         self.lbl_pos.pack(side="right", padx=th.S2)
+        self.lbl_events = tk.Label(bar, text="", bg=th.CARD, fg=th.DIM,
+                                   font=th.F_TINY)
+        self.lbl_events.pack(side="right", padx=th.S2)
 
         self.track = tk.Canvas(self, height=TRACK_H, bg=th.PLOT,
                                highlightthickness=0, cursor="sb_h_double_arrow")
@@ -134,10 +140,12 @@ class Timeline(tk.Frame):
 
         if st.rows:
             total_s = st.elapsed(st.total - 1)
+            note = st.mark_near(st.cursor)
             self.lbl_pos.config(
                 text=f"{st.cursor + 1}/{st.total}   "
-                     f"{_clock(st.elapsed())} / {_clock(total_s)}",
-                fg=th.FG if not st.following else th.DIM)
+                     f"{_clock(st.elapsed())} / {_clock(total_s)}"
+                     + (f"   ▲ {note}" if note else ""),
+                fg=th.MARK if note else (th.FG if not st.following else th.DIM))
         else:
             self.lbl_pos.config(text="no data", fg=th.FAINT)
 
@@ -164,12 +172,43 @@ class Timeline(tk.Frame):
             e = row.get("emotion", -1)
             colour = (report.EMO_COLOURS[e] if 0 <= e < len(report.EMO_COLOURS)
                       else th.GRID)
-            self.track.create_line(x, 2, x, TRACK_H - 8, fill=colour, tags="map")
+            self.track.create_line(x, 2, x, BAND_H, fill=colour, tags="map")
 
-        for frac in (0.25, 0.5, 0.75):
-            x = frac * w
-            self.track.create_line(x, TRACK_H - 8, x, TRACK_H, fill=th.FAINT,
+        self._paint_events(st, w)
+
+    def _paint_events(self, st: State, w: int) -> None:
+        """Every spin, every win, and any marker stamped while recording.
+
+        This is what the timeline is for in an experiment: the emotion band
+        says what the model saw, and this lane says what the player did about
+        it. Wins are drawn last and in the one colour reserved for them, so
+        scrubbing to "the moment it paid out" is a glance rather than a hunt.
+        """
+        span = max(st.total - 1, 1)
+
+        def x_of(index: int) -> float:
+            return (index / span) * w
+
+        events = T.events(st.rows)
+        for i in events["spin"]:
+            x = x_of(i)
+            self.track.create_line(x, LANE_Y, x, LANE_Y + 6, fill=th.SPIN,
                                    tags="map")
+        for i in events["win"]:
+            x = x_of(i)
+            self.track.create_line(x, LANE_Y - 2, x, TRACK_H, fill=th.WIN,
+                                   width=2, tags="map")
+
+        # Markers carry a note, so they get a shape rather than a tick.
+        for index in st.mark_indices():
+            x = x_of(index)
+            self.track.create_polygon(x - 4, TRACK_H, x + 4, TRACK_H, x,
+                                      TRACK_H - 7, fill=th.MARK, outline="",
+                                      tags="map")
+
+        self.lbl_events.config(
+            text=f"▍spin {len(events['spin'])}    ▍win {len(events['win'])}"
+                 + (f"    ▲ {len(st.marks)} marks" if st.marks else ""))
 
     def _paint_handle(self, st: State) -> None:
         self.track.delete("handle")

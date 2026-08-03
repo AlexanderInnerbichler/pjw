@@ -127,6 +127,28 @@ def test_dwell_ignores_gaps_with_no_face():
     assert sorted(T.dwell(rows)[3]) == [1, 2]
 
 
+def test_events_find_spins_and_wins_from_the_counters():
+    """A spin is where the cumulative counter goes up, not where it is high."""
+    seq = [(0, 0), (0, 0), (1, 0), (1, 0), (2, 1), (2, 1), (3, 1)]
+    rows = [T.parse_line(_row(spins=s, wins=w)) for s, w in seq]
+    ev = T.events(rows)
+    assert ev["spin"] == [2, 4, 6]
+    assert ev["win"] == [4]
+
+
+def test_a_counter_reset_is_not_an_event():
+    """The board rebooting mid-capture must not read as hundreds of spins."""
+    seq = [(40, 12), (41, 12), (0, 0), (1, 0)]
+    rows = [T.parse_line(_row(spins=s, wins=w)) for s, w in seq]
+    assert T.events(rows)["spin"] == [1, 3]
+
+
+def test_events_are_empty_without_the_columns():
+    legacy = T.COLUMNS[:8]
+    rows = [T.parse_line(",".join(["0"] * 8), legacy) for _ in range(3)]
+    assert T.events(rows) == {"spin": [], "win": []}
+
+
 def test_runner_up_pairs_counts_who_came_second():
     """Not a confusion matrix - there is no ground truth on the board.
 

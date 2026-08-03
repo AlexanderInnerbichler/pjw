@@ -38,6 +38,7 @@ class State:
         self.cols: tuple[str, ...] = T.COLUMNS
         self.rows: list[T.Row] = []
         self.meta: dict[str, str] = {}
+        self.marks: list[tuple[int, str]] = []
         self.source_name = ""
         self.mode = OFFLINE
 
@@ -84,6 +85,7 @@ class State:
             raise ValueError(f"no usable rows in {Path(path).name}")
         self.rows = rows
         self.meta = provenance.read(path)
+        self.marks = provenance.marks(path)
         self.source_name = Path(path).name
         self.cols = T.COLUMNS
         self.mode = FILE
@@ -96,9 +98,32 @@ class State:
     def reset(self) -> None:
         self.rows.clear()
         self.meta = {}
+        self.marks = []
         self.cursor = 0
         self.following = True
         self._cache = None
+
+    def mark_indices(self) -> list[int]:
+        """Markers as row positions rather than frame numbers.
+
+        A marker records the board's frame counter, which does not start at
+        zero - it is whatever the firmware had reached when recording began -
+        so it has to be looked up rather than used as an index."""
+        if not (self.marks and self.rows):
+            return []
+        by_frame = {r.get("frame"): i for i, r in enumerate(self.rows)}
+        out = []
+        for frame, _note in self.marks:
+            if frame in by_frame:
+                out.append(by_frame[frame])
+        return out
+
+    def mark_near(self, index: int, tolerance: int = 3) -> str:
+        """The note for a marker at or near a row, for the readout."""
+        for pos, (_frame, note) in zip(self.mark_indices(), self.marks):
+            if abs(pos - index) <= tolerance:
+                return note
+        return ""
 
     # --- the cursor -------------------------------------------------------
     @property

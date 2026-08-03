@@ -144,6 +144,33 @@ def test_load_file_rejects_a_file_with_no_rows(tmp_path):
         State().load_file(empty)
 
 
+def test_markers_are_resolved_from_frame_numbers_to_row_positions(tmp_path):
+    """A marker records the board's frame counter, which does not start at 0.
+
+    The firmware had already rendered 214,773 frames when one capture began,
+    so using the recorded number as an index would land nowhere."""
+    f = tmp_path / "m.csv"
+    body = "\n".join(_line(frame=200_000 + i) for i in range(10))
+    f.write_text(",".join(T.COLUMNS) + "\n" + body + "\n"
+                 + "# mark: turned away @ 200004\n")
+    st = State()
+    st.load_file(f)
+    assert st.marks == [(200_004, "turned away")]
+    assert st.mark_indices() == [4]
+    assert st.mark_near(4) == "turned away"
+    assert st.mark_near(9) == ""
+
+
+def test_a_marker_for_a_frame_that_is_not_in_the_file_is_dropped(tmp_path):
+    f = tmp_path / "m.csv"
+    f.write_text(",".join(T.COLUMNS) + "\n"
+                 + "\n".join(_line(frame=i) for i in range(5)) + "\n"
+                 + "# mark: nowhere @ 99999\n")
+    st = State()
+    st.load_file(f)
+    assert st.mark_indices() == []
+
+
 def test_a_loaded_file_is_not_stale(tmp_path):
     """Staleness means the board stopped talking; a file never was talking."""
     st = State()

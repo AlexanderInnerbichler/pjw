@@ -131,6 +131,26 @@ def margins(rows: list[Row]) -> list[int]:
     return out
 
 
+def events(rows: list[Row]) -> dict[str, list[int]]:
+    """Row indices where the player spun, and where they won.
+
+    `spins` and `wins` are cumulative counters, so an event is where one goes
+    up. A counter going *down* means the board was reset mid-capture; that is
+    not an event and must not be counted as one, or a reboot would read as
+    hundreds of spins."""
+    out: dict[str, list[int]] = {"spin": [], "win": []}
+    prev: dict[str, int] = {}
+    for i, r in enumerate(rows):
+        for key, name in (("spins", "spin"), ("wins", "win")):
+            if key not in r:
+                continue
+            value = r[key]
+            if key in prev and value > prev[key]:
+                out[name].append(i)
+            prev[key] = value
+    return out
+
+
 def runner_up_pairs(rows: list[Row]) -> dict[tuple[int, int], int]:
     """How often each (winner, runner-up) pair occurs.
 

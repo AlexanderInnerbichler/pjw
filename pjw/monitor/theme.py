@@ -33,6 +33,13 @@ BAD = "#e0575b"
 LIVE = OK
 REPLAY = WARN
 
+#: Player actions on the timeline. A spin is common and should stay quiet; a
+#: win is the thing you scrub to find, so it gets the one colour used nowhere
+#: else in the window.
+SPIN = "#7a7a8c"
+WIN = "#ffd166"
+MARK = "#ffffff"
+
 # --- type -----------------------------------------------------------------
 F_TITLE = ("Segoe UI", 13, "bold")
 F_HEAD = ("Segoe UI", 10, "bold")

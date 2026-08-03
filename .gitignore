@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# uv
+.venv/
+
+# Machine-specific: resolved tool paths and window geometry. pjw.toml is
+# per-checkout by design - commit pjw.toml.example instead.
+pjw.toml
+.pjw-monitor.json

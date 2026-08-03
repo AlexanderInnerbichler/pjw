@@ -4,22 +4,50 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pjw"
-version = "1.0.0"
-description = "Build, flash and measurement tooling for an STM32N6 facial-emotion pipeline"
+version = "1.1.0"
+description = "Build, flash and measurement tooling for an STM32N6 facial-emotion recognition pipeline"
 readme = "README.md"
 requires-python = ">=3.11"
+authors = [{ name = "Alexander Innerbichler", email = "alexinnerbichler43@gmail.com" }]
+keywords = ["stm32", "stm32n6", "embedded", "telemetry", "neural-art", "fer"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Embedded Systems",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+
+# The build/flash/capture path needs only a serial port. Everything heavier is
+# optional, so `pjw doctor` and `pjw flash` stay installable on a machine that
+# has no business compiling matplotlib.
 dependencies = ["pyserial>=3.5"]
 
 [project.optional-dependencies]
-# The artwork converter and the report plots; the build/flash path needs neither.
-report = ["matplotlib>=3.8", "pillow>=10", "numpy>=1.26"]
-dev = ["pytest>=8"]
+plots = ["matplotlib>=3.8"]                 # report figures
+images = ["pillow>=10", "numpy>=1.26"]      # reel sprites, window screenshots
+all = ["pjw[plots,images]"]
 
 [project.scripts]
 pjw = "pjw.cli:main"
+
+[project.urls]
+Repository = "https://github.com/alexanderinnerbichler/pjw"
+
+# PEP 735. `uv sync` installs these by default; `uv sync --no-dev` does not.
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = true
 
 [tool.setuptools.packages.find]
 include = ["pjw*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The GUI tests need a display. They skip cleanly without one, but the skip
+# should be visible rather than silent - it once hid a genuinely broken window.
+addopts = "-ra"

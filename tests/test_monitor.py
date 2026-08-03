@@ -51,7 +51,11 @@ def app(window, tmp_path, monkeypatch):
     """The window, reset, writing into a temporary data directory."""
     from pjw.monitor import app as A
 
+    # The window resolves its data directory from config at construction, so
+    # the instance attribute is what matters - the module constant is only a
+    # fallback for a checkout with no pjw.toml.
     monkeypatch.setattr(A, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(window, "data_dir", tmp_path)
     monkeypatch.setattr(A.simpledialog, "askstring", lambda *a, **k: "unit test")
     monkeypatch.setattr(window.library, "data_dir", tmp_path)
 

@@ -41,8 +41,17 @@ from .recorder import Recorder
 from .state import FILE, LIVE, OFFLINE, State
 from .timeline import Timeline
 
+#: Fallback only. The real answers come from `config.load()`, which resolves
+#: them from pjw.toml, PJW_* environment variables or discovery - so that this
+#: package can live in its own repository, where guessing a path relative to
+#: this file lands nowhere near the firmware.
 REPO = Path(__file__).resolve().parents[3]
 DATA_DIR = REPO / "docs" / "data"
+
+#: Window geometry, per user rather than per checkout. It was written beside
+#: the source and promptly committed, which is not where machine-specific
+#: state belongs.
+PREFS = Path.home() / ".pjw-monitor.json"
 
 #: Redraw rate. Rows arrive at ~15 Hz and redrawing per row was both visibly
 #: flickery and wasteful; the eye cannot use more than this.
@@ -71,7 +80,10 @@ class Monitor(tk.Tk):
         except Exception:                                # noqa: BLE001
             self.paths = None
 
-        self.rec = Recorder(DATA_DIR)
+        # Resolved, not assumed: in a standalone repository there is no
+        # ../../docs/data relative to this file.
+        self.data_dir = getattr(self.paths, "data", None) or DATA_DIR
+        self.rec = Recorder(self.data_dir)
 
         th.apply_ttk(self)
         self._build()
@@ -111,9 +123,9 @@ class Monitor(tk.Tk):
         self.confusion = ConfusionPanel(nb, colours)
         self.spins = SpinsPanel(nb, colours)
         self.timing = TimingPanel(nb)
-        self.library = LibraryPanel(nb, DATA_DIR, self.load_file,
+        self.library = LibraryPanel(nb, self.data_dir, self.load_file,
                                     self._send_to_slot)
-        self.compare = ComparePanel(nb, colours, DATA_DIR)
+        self.compare = ComparePanel(nb, colours, self.data_dir)
         for panel, name in ((self.live, "Live"), (self.emotion, "Emotion"),
                             (self.confusion, "Confusion"),
                             (self.spins, "Spins"),
@@ -236,7 +248,7 @@ class Monitor(tk.Tk):
     def pick_file(self) -> None:
         path = filedialog.askopenfilename(
             parent=self, title="Load a capture",
-            initialdir=str(DATA_DIR if DATA_DIR.exists() else REPO),
+            initialdir=str(self.data_dir if self.data_dir.exists() else REPO),
             filetypes=[("Telemetry captures", "*.csv"), ("All files", "*.*")])
         if path:
             self.load_file(Path(path))
@@ -356,7 +368,7 @@ class Monitor(tk.Tk):
         if label is None:
             return
 
-        self.rec.data_dir = DATA_DIR
+        self.rec.data_dir = self.data_dir
         self.rec.start(label.strip() or "unlabelled", self.state.cols,
                        provenance.snapshot(self.paths, repo=REPO))
         self.btn_rec.config(text="■ Stop", fg=th.WARN)
@@ -430,7 +442,7 @@ class Monitor(tk.Tk):
         box = (self.winfo_rootx(), self.winfo_rooty(),
                self.winfo_rootx() + self.winfo_width(),
                self.winfo_rooty() + self.winfo_height())
-        out = DATA_DIR / f"monitor_{datetime.now():%Y%m%d_%H%M%S}.png"
+        out = self.data_dir / f"monitor_{datetime.now():%Y%m%d_%H%M%S}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         ImageGrab.grab(box).save(out)
         self.lbl_rec.config(text=f"saved {out.name}", fg=th.OK)
@@ -440,7 +452,7 @@ class Monitor(tk.Tk):
     #: tool state, not the firmware SETTINGS, which stay deliberately
     #: non-persistent so every boot of the board starts from a known place.
     def _prefs_path(self) -> Path:
-        return REPO / "tools" / ".pjw-monitor.json"
+        return PREFS
 
     def _load_prefs(self) -> None:
         import json

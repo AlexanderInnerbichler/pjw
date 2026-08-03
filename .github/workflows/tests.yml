@@ -1,0 +1,33 @@
+# Runs once this directory is a repository root. GitHub only reads workflows
+# from `.github/` at the top level, so while pjw still lives under tools/ in
+# the firmware repository this file does nothing - it is here so the split does
+# not need remembering.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --all-extras --python ${{ matrix.python }}
+
+      # No board and no display are required. The GUI tests skip themselves
+      # where there is no Tk, and every other test builds its own fixtures.
+      - name: Test
+        run: uv run pytest -q

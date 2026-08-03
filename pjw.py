@@ -27,6 +27,8 @@ Commands
                    virtual COM port into a file, then print a per-face-count
                    summary.  usage: capture [seconds] [outfile.csv]
                    Board must be RUNNING (switch LEFT).
+    analyse        Re-run the experiment report (md + plots) over an
+                   existing capture.  usage: analyse <file.csv> [label]
     regs           Dump core registers (dev mode only).
     gdb            Load the ELF into RAM under GDB and bracket a hang.
     all            sync + build + flash
@@ -860,6 +862,23 @@ def _summarise_csv(path: Path):
         print("  no spins during this capture")
 
 
+def cmd_analyse():
+    """Re-run the experiment analysis over any capture already on disk."""
+    if len(sys.argv) < 3:
+        bad("usage: pjw analyse <capture.csv> [label]")
+        return
+    src = Path(sys.argv[2])
+    label = sys.argv[3] if len(sys.argv) > 3 else src.stem
+    head(f"analysing {src.name}")
+    sys.path.insert(0, str(REPO / "tools"))
+    import pjw_experiment
+    try:
+        for f in pjw_experiment.analyse(src, label):
+            ok(f"wrote {f.name}")
+    except Exception as e:                              # noqa: BLE001
+        bad(f"analysis failed: {e}")
+
+
 def cmd_all():
     cmd_sync()
     cmd_build()
@@ -872,7 +891,8 @@ COMMANDS = {
     "assets": cmd_assets, "deploy": cmd_deploy,
     "flash": cmd_flash, "flash-app": cmd_flash_app, "flash-emotion": cmd_flash_emotion,
     "stock": cmd_stock, "check-image": cmd_check_image, "regs": cmd_regs,
-    "gdb": cmd_gdb, "capture": cmd_capture, "all": cmd_all,
+    "gdb": cmd_gdb, "capture": cmd_capture, "analyse": cmd_analyse,
+    "all": cmd_all,
 }
 
 

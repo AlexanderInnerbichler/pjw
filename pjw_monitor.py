@@ -14,15 +14,22 @@ auto-detected, and it reconnects on its own if the board is reset or re-plugged.
 
 Expected input, one row per frame:
     frame,faces,det_us,crop_us,emo_us,ui_us,loop_us,fps_x100,
-    emotion,conf,chance,spins,wins
+    emotion,conf,chance,spins,wins,
+    s_angry,s_disgust,s_fear,s_happy,s_sad,s_surprise,s_neutral
 
 Columns are matched by NAME against the header the board emits, not by
 position. An earlier version indexed them and silently reported ui_us as
 loop_us once ui_us was inserted ahead of it.
 
-"Record CSV" writes exactly what arrives, so the file is usable as raw
-measurement data for the thesis. "Save summary" writes the aggregated markdown
-table (mean +/- sd per face count) ready to paste into the report.
+"Start experiment" asks for a label, records every row that arrives, and on
+stop writes three files next to each other in docs/data:
+
+    exp_<label>_<stamp>.csv   the raw rows, verbatim
+    exp_<label>_<stamp>.md    a summary table
+    exp_<label>_<stamp>.png   four plots
+
+The raw CSV is never rewritten by the analysis, so any number in the report
+stays reproducible from the file beside it.
 =============================================================================
 """
 from __future__ import annotations
@@ -35,7 +42,7 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import ttk
+from tkinter import simpledialog, ttk
 
 try:
     import serial
@@ -140,6 +147,8 @@ class Monitor(tk.Tk):
         self.rec_file = None
         self.rec_path: Path | None = None
         self.rec_rows = 0
+        self.exp_label = ""
+        self.exp_t0 = 0.0
         self.last_rx = 0.0
         self.conn_text = "starting..."
 
@@ -244,8 +253,7 @@ class Monitor(tk.Tk):
             b.pack(side="left", padx=(0, 6))
             return b
 
-        self.btn_rec = mkbtn("Record CSV", self._toggle_record)
-        mkbtn("Save summary", self._save_summary)
+        self.btn_rec = mkbtn("Start experiment", self._toggle_record)
         mkbtn("Reset stats", self._reset)
         self.lbl_rec = tk.Label(bar, text="", bg=BG, fg=WARN, font=("Consolas", 9))
         self.lbl_rec.pack(side="right")
@@ -314,7 +322,9 @@ class Monitor(tk.Tk):
         if self.recording and self.rec_file:
             self.rec_file.write(line + "\n")
             self.rec_rows += 1
-            self.lbl_rec.config(text=f"recording... {self.rec_rows} rows")
+            self.lbl_rec.config(
+                text=f"recording: {self.exp_label}  {self.rec_rows} rows  "
+                     f"{time.time() - self.exp_t0:.0f}s")
 
         self._refresh()
 
@@ -478,41 +488,55 @@ class Monitor(tk.Tk):
 
     # ---------------- actions ----------------
     def _toggle_record(self):
+        """Start / stop a labelled experiment.
+
+        Stopping writes the raw CSV untouched, plus a markdown summary and a
+        four-panel figure. The raw file is never rewritten by the analysis: a
+        number in the report has to be reproducible from the file sitting next
+        to it, and it cannot be if the analysis has already edited it."""
         if self.recording:
             self.recording = False
             if self.rec_file:
                 self.rec_file.close()
-            self.btn_rec.config(text="Record CSV")
-            name = self.rec_path.name if self.rec_path else "?"
-            self.lbl_rec.config(text=f"saved {self.rec_rows} rows -> {name}")
+                self.rec_file = None
+            self.btn_rec.config(text="Start experiment")
+            secs = time.time() - self.exp_t0
+            self.lbl_rec.config(text=f"analysing {self.rec_rows} rows...")
+            self.update_idletasks()
+            try:
+                import pjw_experiment
+                pjw_experiment.analyse(self.rec_path, self.exp_label)
+                self.lbl_rec.config(
+                    text=f"{self.rec_rows} rows, {secs:.0f}s -> "
+                         f"{self.rec_path.stem}.csv/.md/.png", fg=ACC)
+            except Exception as e:                       # noqa: BLE001
+                self.lbl_rec.config(text=f"raw saved, analysis failed: {e}",
+                                    fg=WARN)
             return
+
+        label = simpledialog.askstring(
+            "Start experiment",
+            "Describe this run - it goes in the report:\n"
+            "(e.g. 'smiling, bright light' or 'neutral, evening')",
+            parent=self)
+        if label is None:
+            return
+        label = label.strip() or "unlabelled"
+
         DATA_DIR.mkdir(parents=True, exist_ok=True)
+        slug = "".join(ch if ch.isalnum() else "_" for ch in label.lower())[:32]
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.rec_path = DATA_DIR / f"perf_{stamp}.csv"
+        self.exp_label = label
+        self.exp_t0 = time.time()
+        self.rec_path = DATA_DIR / f"exp_{slug}_{stamp}.csv"
         self.rec_file = self.rec_path.open("w", newline="", encoding="utf-8")
-        self.rec_file.write(",".join(FIELDS) + "\n")
+        # self-describing offline: a mid-stream connection never sees the
+        # board's own header line
+        self.rec_file.write(",".join(self.cols) + "\n")
         self.rec_rows = 0
         self.recording = True
-        self.btn_rec.config(text="Stop recording")
-        self.lbl_rec.config(text=f"recording -> {self.rec_path.name}")
-
-    def _save_summary(self):
-        if not self.groups:
-            self.lbl_rec.config(text="nothing to summarise yet")
-            return
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        p = DATA_DIR / f"summary_{stamp}.md"
-        lines = ["| faces | n | det (ms) | crop (ms) | emo (ms) | loop (ms) | FPS |",
-                 "|---|---|---|---|---|---|---|"]
-        for faces in sorted(self.groups):
-            g = self.groups[faces]
-            loop_mean = statistics.mean(x[3] / 1000 for x in g)
-            lines.append(
-                f"| {faces} | {len(g)} | {self._cell(g, 0)} | {self._cell(g, 1)} | "
-                f"{self._cell(g, 2)} | {self._cell(g, 3)} | {1000/loop_mean:.2f} |")
-        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        self.lbl_rec.config(text=f"summary -> {p.name}")
+        self.btn_rec.config(text="Stop experiment")
+        self.lbl_rec.config(text=f"recording: {label}")
 
     def _reset(self):
         self.dwell.clear()

@@ -150,18 +150,50 @@ def _plugin(cubeide: Path | None, pattern: str, rel: Path) -> Path | None:
     return None
 
 
-def _load_toml(repo: Path) -> dict:
-    for candidate in (repo / CONFIG_NAME, repo / "tools" / CONFIG_NAME):
-        if candidate.exists() and tomllib:
-            with candidate.open("rb") as f:
-                return tomllib.load(f).get("paths", {})
+def _load_toml(repo: Path | None) -> dict:
+    """The first pjw.toml found: beside the driven project, or beside the tool.
+
+    Both places matter now that this can be its own repository. In the firmware
+    checkout the config sits at the root; installed separately, it sits next to
+    the package and names the firmware it drives."""
+    roots = [r for r in (repo, REPO, Path.cwd()) if r]
+    for root in roots:
+        for candidate in (root / CONFIG_NAME, root / "tools" / CONFIG_NAME):
+            if candidate.exists() and tomllib:
+                with candidate.open("rb") as f:
+                    return tomllib.load(f).get("paths", {})
     return {}
 
 
 def load(repo: Path | None = None) -> Paths:
-    repo = repo or REPO
     toml = _load_toml(repo)
     source: dict[str, str] = {}
+
+    # The project being driven, which is NOT where this code lives once the
+    # tool has its own repository. Guessing it from __file__ put `repo` at the
+    # desktop, and firmware/ nowhere at all.
+    if repo is None:
+        if toml.get("repo"):
+            repo = Path(toml["repo"]).expanduser()
+            source["repo"] = CONFIG_NAME
+        elif os.environ.get("PJW_REPO"):
+            repo = Path(os.environ["PJW_REPO"]).expanduser()
+            source["repo"] = "$PJW_REPO"
+        else:
+            repo = REPO
+            source["repo"] = "this checkout"
+    else:
+        source["repo"] = "argument"
+
+    if toml.get("firmware"):
+        firmware = Path(toml["firmware"]).expanduser()
+        source["firmware"] = CONFIG_NAME
+    elif os.environ.get("PJW_FIRMWARE"):
+        firmware = Path(os.environ["PJW_FIRMWARE"]).expanduser()
+        source["firmware"] = "$PJW_FIRMWARE"
+    else:
+        firmware = repo / "firmware" / "STM32N6-FaceDetection"
+        source["firmware"] = "under repo"
 
     def resolve(key: str, env: str) -> Path | None:
         if key in toml:
@@ -182,7 +214,7 @@ def load(repo: Path | None = None) -> Paths:
     ws = toml.get("workspace") or os.environ.get("PJW_WORKSPACE")
     return Paths(
         repo=repo,
-        firmware=repo / "firmware" / "STM32N6-FaceDetection",
+        firmware=firmware,
         modelzoo=resolve("modelzoo", "PJW_MODELZOO"),
         cubeide=resolve("cubeide", "PJW_CUBEIDE"),
         programmer=resolve("programmer", "PJW_PROGRAMMER"),

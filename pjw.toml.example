@@ -1,6 +1,12 @@
 # Copy to the repository root as pjw.toml and uncomment what the tool cannot
 # find on your machine. `pjw config` shows what it resolved and from where.
 [paths]
+
+# The firmware this drives. Needed when pjw lives in its own repository;
+# inside the firmware checkout both are worked out from the layout.
+# repo       = "D:/work/bachelor_firmware"
+# firmware   = "D:/work/bachelor_firmware/firmware/STM32N6-FaceDetection"
+
 # modelzoo   = "D:/work/stm32ai-modelzoo-services"
 # cubeide    = "D:/ST/STM32CubeIDE/stm32cubeide.exe"
 # programmer = "D:/ST/Programmer/bin/STM32_Programmer_CLI.exe"

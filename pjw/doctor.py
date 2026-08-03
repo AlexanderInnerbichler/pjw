@@ -114,7 +114,8 @@ def show_config(paths: Paths, example: bool = False) -> None:
     for key in ("modelzoo", "cubeide", "programmer", "signer"):
         shell.note(f"{key:<11} {getattr(paths, key)}   [{paths.source.get(key)}]")
     shell.note(f"{'workspace':<11} {paths.workspace}")
-    shell.note(f"{'repo':<11} {paths.repo}")
+    shell.note(f"{'repo':<11} {paths.repo}   [{paths.source.get('repo', '')}]")
+    shell.note(f"{'firmware':<11} {paths.firmware}   [{paths.source.get('firmware', '')}]")
     print()
     shell.note(f"override any of these in {CONFIG_NAME}; "
                f"`pjw config --example` prints a template")

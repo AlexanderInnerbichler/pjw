@@ -20,9 +20,20 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pjw import telemetry as T                                   # noqa: E402
 
-FIRMWARE_PERF = (Path(__file__).resolve().parents[2]
-                 / "firmware" / "STM32N6-FaceDetection"
-                 / "MiniSlotMachine" / "Src" / "msm_perf.c")
+def _perf_source() -> str:
+    """The firmware file that prints the CSV header.
+
+    Its location is configuration, not a fixed number of directories up: the
+    firmware is a separate repository. These two tests check a contract that
+    spans both, so where the firmware is absent they skip - the contract is
+    unverifiable there, which is not the same as satisfied."""
+    from pjw import config
+
+    path = config.load().firmware / "MiniSlotMachine" / "Src" / "msm_perf.c"
+    if not path.exists():
+        pytest.skip(f"firmware not available ({path}) - set `firmware` in "
+                    f"pjw.toml to check this contract")
+    return path.read_text(errors="replace")
 
 
 def _row(**over) -> str:
@@ -34,7 +45,7 @@ def _row(**over) -> str:
 # --- the bug that started all this ----------------------------------------
 def test_columns_match_the_firmware_header():
     """The host schema must equal the header the board actually prints."""
-    src = FIRMWARE_PERF.read_text(errors="replace")
+    src = _perf_source()
     start = src.index('printf("frame')
     header = "".join(
         part for part in
@@ -46,7 +57,7 @@ def test_columns_match_the_firmware_header():
 
 
 def test_format_string_has_one_spec_per_column():
-    src = FIRMWARE_PERF.read_text(errors="replace")
+    src = _perf_source()
     seg = src[src.index('printf("%lu'):]
     fmt = "".join(__import__("re").findall(r'"([^"]*)"', seg[:seg.index("(unsigned")]))
     assert fmt.count("%") == len(T.COLUMNS)

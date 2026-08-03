@@ -91,8 +91,19 @@ def test_tag_prefers_the_image_over_the_commit():
     assert P.tag({}) == ""
 
 
+def _repo_root() -> Path:
+    """Walk up to the .git directory rather than counting parents.
+
+    This file used to be tools/tests/, and is now tests/ - a hardcoded depth
+    silently pointed at the desktop after the split."""
+    for parent in Path(__file__).resolve().parents:
+        if (parent / ".git").exists():
+            return parent
+    return Path(__file__).resolve().parents[1]
+
+
 def test_snapshot_names_this_repository():
-    meta = P.snapshot(repo=Path(__file__).resolve().parents[2])
+    meta = P.snapshot(repo=_repo_root())
     assert "recorded" in meta
     assert len(meta.get("commit", "").split("-")[0]) == 7, meta
 

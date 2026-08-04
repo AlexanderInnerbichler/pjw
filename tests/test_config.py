@@ -48,17 +48,30 @@ def test_image_guards_report_instead_of_raising():
     assert image.fix_sign_configs(p) == 0
 
 
-def test_the_data_layer_imports_without_tkinter(monkeypatch):
+def test_the_data_layer_imports_without_tkinter():
     """`monitor.state` holds rows and a cursor and draws nothing.
 
     Importing it used to pull in the window, and therefore tkinter, so the
-    whole suite failed to collect on a machine with no GUI libraries."""
-    import importlib
+    whole suite failed to collect on a machine with no GUI libraries.
 
-    monkeypatch.setitem(sys.modules, "tkinter", None)
-    for name in ("pjw.monitor.state", "pjw.monitor.recorder"):
-        sys.modules.pop(name, None)
-        assert importlib.import_module(name)
+    Run in a subprocess rather than by patching sys.modules here: evicting and
+    re-importing a module in-process hands the rest of the suite a second copy
+    of it, and test_state's MAXROWS patch then lands on the wrong one. Which is
+    exactly what happened when this test was first written."""
+    import subprocess
+    import textwrap
+
+    script = textwrap.dedent("""
+        import sys
+        sys.modules["tkinter"] = None        # as on a machine with no GUI libs
+        import pjw.monitor.state, pjw.monitor.recorder, pjw.telemetry
+        print("ok")
+    """)
+    result = subprocess.run([sys.executable, "-c", script],
+                            cwd=str(Path(__file__).resolve().parents[1]),
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout
 
 
 def test_repo_and_firmware_come_from_config():

@@ -15,9 +15,16 @@ from pathlib import Path
 from . import image, shell
 from .config import DEPLOY_CFG, PROJECT, Paths
 
-#: files kept in the repo that the build copy needs
+#: Files kept in the repo that the build copy needs.
+#:
+#: An incomplete list here fails as a LINK error in the model zoo, naming a
+#: symbol that plainly exists in the source you are looking at - because the
+#: build copy still has the old file. Anything edited in the firmware repo must
+#: be listed.
 SYNC_FILES = (
     Path("Application/STM32N6570-DK/Src/main.c"),
+    Path("Application/STM32N6570-DK/Src/app_camerapipeline.c"),
+    Path("Application/STM32N6570-DK/Inc/app_camerapipeline.h"),
     Path("Application/STM32N6570-DK/Inc/gt911_conf.h"),
     Path("Application/STM32N6570-DK/STM32CubeIDE/.project"),
     Path("Application/STM32N6570-DK/STM32CubeIDE/.cproject"),

@@ -13,9 +13,20 @@ own if the board is reset or re-plugged.
 The row schema is NOT defined here. It lives in `telemetry`, is checked against
 the firmware's own printed header by a test, and is imported by every tool that
 reads a row.
+
+`Monitor` is imported lazily. Importing it eagerly meant `monitor.state` -
+which holds rows and a cursor and draws nothing - could not be imported without
+tkinter, so the whole test suite failed to collect on a machine with no GUI
+libraries. CI found that within a minute of the first push.
 """
 from __future__ import annotations
 
-from .app import Monitor, main
-
 __all__ = ["Monitor", "main"]
+
+
+def __getattr__(name: str):
+    if name in __all__:
+        from . import app
+
+        return getattr(app, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -1,0 +1,69 @@
+"""Tests for path resolution on machines that are not the author's.
+
+Both of these were found by CI within a minute of the first public push, and
+neither could fire locally: the model zoo is always present here, and tkinter
+always installed. That is the whole argument for running the suite somewhere
+that has neither.
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pjw import config, image, provenance                        # noqa: E402
+
+
+def _no_modelzoo() -> config.Paths:
+    paths = config.load()
+    paths.modelzoo = None
+    return paths
+
+
+def test_derived_paths_are_none_without_the_model_zoo():
+    """They used to raise `unsupported operand type(s) for /: NoneType`."""
+    p = _no_modelzoo()
+    assert p.buildcopy is None
+    assert p.project_dir is None
+    assert p.out is None
+    assert p.signed_app is None
+    assert p.elf is None
+    assert p.venv_python is None
+
+
+def test_provenance_still_works_without_a_built_image():
+    """Recording must not crash on a machine that has never built the firmware.
+
+    This is what actually broke: the monitor asks for the image digest when a
+    recording starts, and evaluating that property raised."""
+    meta = provenance.snapshot(_no_modelzoo())
+    assert "recorded" in meta
+    assert "image" not in meta
+
+
+def test_image_guards_report_instead_of_raising():
+    p = _no_modelzoo()
+    assert image.check_sign_configs(p, verbose=False) is False
+    assert image.check_fresh(p, verbose=False) is True   # nothing built to be stale
+    assert image.fix_sign_configs(p) == 0
+
+
+def test_the_data_layer_imports_without_tkinter(monkeypatch):
+    """`monitor.state` holds rows and a cursor and draws nothing.
+
+    Importing it used to pull in the window, and therefore tkinter, so the
+    whole suite failed to collect on a machine with no GUI libraries."""
+    import importlib
+
+    monkeypatch.setitem(sys.modules, "tkinter", None)
+    for name in ("pjw.monitor.state", "pjw.monitor.recorder"):
+        sys.modules.pop(name, None)
+        assert importlib.import_module(name)
+
+
+def test_repo_and_firmware_come_from_config():
+    """Both were derived by counting directories up from config.py, which put
+    them at the desktop once this became its own repository."""
+    p = config.load()
+    assert p.source.get("repo")
+    assert p.source.get("firmware")

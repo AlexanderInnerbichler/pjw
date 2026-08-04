@@ -91,29 +91,38 @@ class Paths:
     source: dict[str, str] = field(default_factory=dict)
 
     # --- derived: the model-zoo build copy ---------------------------------
+    # All None when the model zoo was not found. It usually is found, which is
+    # why these were unguarded and raised `None / str` on the first machine
+    # without it - including CI. Building and flashing genuinely cannot work
+    # without it, and `doctor` says so; everything else, the monitor included,
+    # must still run.
     @property
-    def buildcopy(self) -> Path:
+    def buildcopy(self) -> Path | None:
+        if not self.modelzoo:
+            return None
         return self.modelzoo / "application_code" / "face_detection" / "STM32N6"
 
     @property
-    def project_dir(self) -> Path:
-        return self.buildcopy / "Application" / "STM32N6570-DK" / "STM32CubeIDE"
+    def project_dir(self) -> Path | None:
+        bc = self.buildcopy
+        return bc / "Application" / "STM32N6570-DK" / "STM32CubeIDE" if bc else None
 
     @property
-    def out(self) -> Path:
-        return self.project_dir / "ModelZoo"
+    def out(self) -> Path | None:
+        pd = self.project_dir
+        return pd / "ModelZoo" if pd else None
 
     @property
-    def signed_app(self) -> Path:
-        return self.out / f"{PROJECT}_signed.bin"
+    def signed_app(self) -> Path | None:
+        return self.out / f"{PROJECT}_signed.bin" if self.out else None
 
     @property
-    def elf(self) -> Path:
-        return self.out / f"{PROJECT}.elf"
+    def elf(self) -> Path | None:
+        return self.out / f"{PROJECT}.elf" if self.out else None
 
     @property
-    def venv_python(self) -> Path:
-        return self.modelzoo / ".venv" / "Scripts" / "python.exe"
+    def venv_python(self) -> Path | None:
+        return self.modelzoo / ".venv" / "Scripts" / "python.exe" if self.modelzoo else None
 
     @property
     def extloader(self) -> Path | None:

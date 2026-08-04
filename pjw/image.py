@@ -78,6 +78,8 @@ def check_aligned(path: Path, verbose: bool = True) -> bool:
 def check_fresh(paths: Paths, verbose: bool = True) -> bool:
     """True if the signed image is no older than the ELF it should come from."""
     elf, sbin = paths.elf, paths.signed_app
+    if not elf or not sbin:
+        return True                       # nothing built here; doctor reports it
     if not elf.exists() or not sbin.exists():
         return True                       # check_aligned already reports the gap
     age = elf.stat().st_mtime - sbin.stat().st_mtime
@@ -105,6 +107,11 @@ def _sign_lines(text: str) -> list[str]:
 
 def check_sign_configs(paths: Paths, verbose: bool = True) -> bool:
     """Every sign command in the build copy must pass -align."""
+    if not paths.buildcopy:
+        if verbose:
+            shell.bad("no model-zoo build copy - cannot check sign commands",
+                      "set `modelzoo` in pjw.toml")
+        return False
     all_ok = True
     for rel in SIGN_CONFIGS:
         f = paths.buildcopy / rel
@@ -125,6 +132,8 @@ def check_sign_configs(paths: Paths, verbose: bool = True) -> bool:
 def fix_sign_configs(paths: Paths) -> int:
     """Insert -align into every sign command that lacks it. Returns count."""
     fixed = 0
+    if not paths.buildcopy:
+        return 0
     for rel in SIGN_CONFIGS:
         f = paths.buildcopy / rel
         if not f.exists():

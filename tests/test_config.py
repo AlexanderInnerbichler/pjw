@@ -74,6 +74,25 @@ def test_the_data_layer_imports_without_tkinter():
     assert "ok" in result.stdout
 
 
+def test_the_checkout_root_is_the_package_parent():
+    """REPO must be this checkout, not whatever directory it sits in.
+
+    It was parents[2], correct while the package lived at
+    bachelor_firmware/tools/pjw/. Standalone the layout is pjw/pjw/config.py,
+    so parents[2] became the desktop: pjw.toml was not found unless the cwd
+    happened to be the checkout, `repo` fell back to that parent, and real
+    captures were written outside the repository with no commit recorded."""
+    assert (config.REPO / "pyproject.toml").exists(), (
+        f"REPO={config.REPO} is not the checkout root")
+    assert config.REPO == Path(config.__file__).resolve().parents[1]
+
+
+def test_config_resolves_the_same_from_any_directory(monkeypatch, tmp_path):
+    """pjw.toml is found from the checkout, not from the current directory."""
+    monkeypatch.chdir(tmp_path)
+    assert config.load().repo == config.load(None).repo
+
+
 def test_repo_and_firmware_come_from_config():
     """Both were derived by counting directories up from config.py, which put
     them at the desktop once this became its own repository."""

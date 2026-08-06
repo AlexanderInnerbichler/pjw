@@ -27,7 +27,16 @@ try:                                     # 3.11+; the venv is 3.12
 except ModuleNotFoundError:              # pragma: no cover
     tomllib = None
 
-REPO = Path(__file__).resolve().parents[2]
+#: The root of THIS checkout - where pjw.toml is looked for first.
+#:
+#: parents[1], not [2]. It was [2] while the package lived at
+#: bachelor_firmware/tools/pjw/, where two levels up was the firmware repo.
+#: Standalone the layout is pjw/pjw/config.py, so two levels up is whatever
+#: directory the checkout happens to sit in - the desktop, here. The effect was
+#: silent: run from anywhere except the checkout, pjw.toml was not found, `repo`
+#: fell back to that parent, and captures were written to <desktop>/docs/data
+#: with no commit in their provenance because it is not a git repository.
+REPO = Path(__file__).resolve().parents[1]
 CONFIG_NAME = "pjw.toml"
 
 #: Where each tool is normally installed. Globs, newest match wins.

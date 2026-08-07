@@ -95,8 +95,12 @@ def cmd_build(paths: Paths) -> None:
         "-data", paths.workspace, "-import", paths.project_dir,
         "-cleanBuild", f"{PROJECT}/ModelZoo",
     ])
+    # Warnings are surfaced, not just counted. The summary line reports "0
+    # errors, 2 warnings" and the warnings themselves were being filtered out,
+    # which makes a clean build indistinguishable from a nearly clean one.
     for line in out.splitlines():
-        if any(k in line for k in ("Build Finished", "error:", "undefined reference")):
+        if any(k in line for k in ("Build Finished", "error:", "warning:",
+                                   "undefined reference")):
             shell.note(line.strip())
 
     if not paths.elf.exists():

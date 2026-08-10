@@ -80,6 +80,12 @@ def cmd_sync(paths: Paths, prune: bool = False) -> None:
 
 
 def cmd_build(paths: Paths) -> None:
+    # Sync FIRST. CubeIDE builds the copy inside the model zoo, never the
+    # source of record, so a build without this compiles the previous edit and
+    # reports "0 errors, 0 warnings" for code that is not the code on disk.
+    # That cost two flash cycles chasing a bug that had already been fixed.
+    cmd_sync(paths)
+
     shell.head("headless CubeIDE build")
     if not shell.require(paths.cubeide, "STM32CubeIDE"):
         return

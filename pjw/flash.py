@@ -86,7 +86,16 @@ def require_dev_mode(paths: Paths) -> bool:
                   paths.profile.dev_boot_hint)
         shell.note("in boot-from-flash the debug port is closed - that is normal")
         return False
-    shell.ok("core reachable - dev mode")
+    if "mode=UR" in paths.profile.connect:
+        # Under reset the core answers in EITHER boot mode, so reaching it
+        # proves nothing about the jumpers - and writing external flash from
+        # flash boot fails with "failed to erase memory" and wedges the
+        # controller (measured on the Nucleo, 13.12.2026).
+        shell.ok("core reachable under reset")
+        shell.warn("this cannot tell the boot mode - the board MUST be in dev boot")
+        shell.note(paths.profile.dev_boot_hint)
+    else:
+        shell.ok("core reachable - dev mode")
     return True
 
 
@@ -107,7 +116,9 @@ def program(paths: Paths, file: Path, addr: str | None, label: str) -> bool:
     if "Download verified successfully" in out or "File download complete" in out:
         shell.ok(f"{label} -> {addr or 'address in file'}")
         return True
-    shell.bad(f"{label}: programming failed")
+    shell.bad(f"{label}: programming failed",
+              "flash controller wedged: UNPLUG and REPLUG USB; check the boot "
+              "mode is dev boot" if "failed to erase" in out else None)
     for line in out.splitlines():
         if any(k in line for k in ("Error", "failed", "not found")):
             shell.note(line.strip())

@@ -106,3 +106,21 @@ def test_relative_repo_is_relative_to_the_toml_not_the_cwd(tmp_path, monkeypatch
     p = config.load()
     assert p.repo == proj.resolve()
     assert p.firmware == proj.resolve() / "firmware"
+
+
+def test_fer_dk_still_connects_hotplug():
+    assert profiles.FER_DK.connect == ("mode=HOTPLUG",)
+
+
+def test_iot_nucleo_connects_under_reset():
+    assert profiles.IOT_NUCLEO.connect == ("mode=UR", "reset=HWrst")
+
+
+def test_flash_refuses_a_board_the_profile_is_not_for(tmp_path, monkeypatch):
+    """The fer-dk profile must never reach a NUCLEO (and vice versa)."""
+    p = config.load(_write_toml(tmp_path, "fer-dk"))
+    p.programmer = tmp_path / "STM32_Programmer_CLI.exe"
+    p.programmer.write_text("")
+    monkeypatch.setattr(flash, "probe_boards", lambda _p: ["NUCLEO-N657X0-Q"])
+    monkeypatch.setattr(flash, "dev_mode", lambda _p: pytest.fail("must not connect"))
+    assert flash.require_dev_mode(p) is False

@@ -37,6 +37,10 @@ class Profile:
     required_payload_offset: int = 0x400
     #: first column of the firmware's CSV header; identifies header lines
     telemetry_key: str = "frame"
+    #: STM32_Programmer_CLI connect arguments after `-c port=swd`
+    connect: tuple[str, ...] = ("mode=HOTPLUG",)
+    #: how to put this board into development boot - printed when it is not
+    dev_boot_hint: str = "boot switch RIGHT (dev mode), then UNPLUG and REPLUG USB"
 
     @property
     def is_cmake(self) -> bool:
@@ -71,6 +75,11 @@ IOT_NUCLEO = Profile(
     flash_map=(("signed image", "signed_app", "0x70000000"),),
     sign_args=("-nk", "-of", "0x80000000", "-t", "fsbl", "-hv", "2.3", "-align"),
     telemetry_key="cycle",
+    # HOTPLUG never finds the core on this board ("Unable to get core ID"),
+    # in either boot mode; connecting under hardware reset does (measured
+    # 13.12.2026, ST-LINK V3J15M6, CubeProgrammer 2.22.0).
+    connect=("mode=UR", "reset=HWrst"),
+    dev_boot_hint="BOOT1 to 2-3 (dev boot, see UM3417), then UNPLUG and REPLUG USB",
 )
 
 PROFILES = {p.name: p for p in (FER_DK, IOT_NUCLEO)}

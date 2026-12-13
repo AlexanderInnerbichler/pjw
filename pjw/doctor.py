@@ -67,13 +67,8 @@ def _tools_cmake(paths: Paths) -> None:
 
 
 def _probe(paths: Paths) -> None:
-    """Which board is on the ST-LINK. Works in every boot mode, because it asks
-    the probe, not the core - so it distinguishes "wrong board" from "flash boot"."""
-    if not paths.programmer:
-        return
-    _rc, out = shell.run([paths.programmer, "-l", "st-link"], timeout=30)
-    boards = [ln.split(":", 1)[1].strip() for ln in out.splitlines()
-              if "Board Name" in ln]
+    """Which board is on the ST-LINK - in every boot mode, see flash.probe_boards."""
+    boards = flash.probe_boards(paths)
     if not boards:
         shell.warn("no ST-LINK probe found - is the USB cable plugged in?")
     elif paths.profile.board in boards:

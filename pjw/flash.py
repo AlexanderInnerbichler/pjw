@@ -52,18 +52,38 @@ def dev_mode(paths: Paths) -> str | None:
     expected, not a fault."""
     if not paths.programmer:
         return None
-    rc, out = shell.run([paths.programmer, "-c", "port=swd", "mode=HOTPLUG"],
+    rc, out = shell.run([paths.programmer, "-c", "port=swd", *paths.profile.connect],
                         timeout=40)
     return out if "Device ID" in out else None
+
+
+def probe_boards(paths: Paths) -> list[str]:
+    """Board names the ST-LINK reports. Asks the probe, not the core, so it
+    answers in every boot mode."""
+    if not paths.programmer:
+        return []
+    _rc, out = shell.run([paths.programmer, "-l", "st-link"], timeout=30)
+    return [ln.split(":", 1)[1].strip() for ln in out.splitlines()
+            if "Board Name" in ln]
 
 
 def require_dev_mode(paths: Paths) -> bool:
     if not shell.require(paths.programmer, "STM32_Programmer_CLI"):
         return False
+    # Checked BEFORE anything else: run from the wrong directory, pjw once
+    # picked up another project's pjw.toml and was about to write that
+    # project's four regions, with the other board's external loader, to
+    # this board. A wrong loader is exactly what wedges the flash controller.
+    boards = probe_boards(paths)
+    if boards and paths.profile.board not in boards:
+        shell.bad(f"ST-LINK reports {', '.join(boards)}, but profile "
+                  f"{paths.profile.name} is for {paths.profile.board} - refusing",
+                  "check which pjw.toml was loaded: `pjw config`")
+        return False
     out = dev_mode(paths)
     if not out:
         shell.bad("cannot reach the core",
-                  "boot switch RIGHT (dev mode), then UNPLUG and REPLUG USB")
+                  paths.profile.dev_boot_hint)
         shell.note("in boot-from-flash the debug port is closed - that is normal")
         return False
     shell.ok("core reachable - dev mode")
@@ -75,7 +95,10 @@ def program(paths: Paths, file: Path, addr: str | None, label: str) -> bool:
         shell.bad(f"{label}: missing {file.name}", "run: pjw build")
         return False
 
-    cmd = [paths.programmer, "-c", "port=swd", "mode=HOTPLUG", "-hardRst",
+    # A connect under reset already holds the core; -hardRst would release
+    # it into the boot ROM before the write.
+    reset = [] if "mode=UR" in paths.profile.connect else ["-hardRst"]
+    cmd = [paths.programmer, "-c", "port=swd", *paths.profile.connect, *reset,
            "-el", paths.extloader, "-w", file]
     if addr:
         cmd.append(addr)

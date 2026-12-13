@@ -108,7 +108,9 @@ def record(seconds: int, out: Path, baud: int = 115200, meta=None,
                 if not line:
                     continue
                 f.write(line + "\n")
-                if not line.startswith(header_key):
+                # a data row starts with its first, numeric field; boot
+                # messages and the header are recorded but not counted
+                if line[:1].isdigit() and not line.startswith(header_key):
                     rows += 1
     except Exception as e:                       # noqa: BLE001 - report and move on
         shell.bad(f"serial error: {e}")

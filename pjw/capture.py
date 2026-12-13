@@ -73,7 +73,8 @@ def follow(baud: int = 115200) -> int:
     return n
 
 
-def record(seconds: int, out: Path, baud: int = 115200, meta=None) -> int:
+def record(seconds: int, out: Path, baud: int = 115200, meta=None,
+           header_key: str = "frame") -> int:
     """Stream rows to `out` verbatim. Returns the number of data rows.
 
     `meta` is written as a leading comment block so the capture records which
@@ -107,7 +108,7 @@ def record(seconds: int, out: Path, baud: int = 115200, meta=None) -> int:
                 if not line:
                     continue
                 f.write(line + "\n")
-                if not line.startswith("frame"):
+                if not line.startswith(header_key):
                     rows += 1
     except Exception as e:                       # noqa: BLE001 - report and move on
         shell.bad(f"serial error: {e}")

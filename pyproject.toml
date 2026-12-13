@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pjw"
-version = "1.1.0"
-description = "Build, flash and measurement tooling for an STM32N6 facial-emotion recognition pipeline"
+version = "1.2.0"
+description = "Build, flash and measurement tooling for STM32N6 projects (profiles: fer-dk, iot-nucleo)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -30,7 +30,8 @@ dependencies = ["pyserial>=3.5"]
 [project.optional-dependencies]
 plots = ["matplotlib>=3.8"]                 # report figures
 images = ["pillow>=10", "numpy>=1.26"]      # reel sprites, window screenshots
-all = ["pjw[plots,images]"]
+build = ["cmake>=3.28", "ninja>=1.11"]     # CMake profiles (iot-nucleo)
+all = ["pjw[plots,images,build]"]
 
 [project.scripts]
 pjw = "pjw.cli:main"

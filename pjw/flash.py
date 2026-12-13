@@ -13,6 +13,7 @@ from . import image, shell
 from .config import Paths
 
 #: label, file (relative to a resolver), address. None address = baked into the hex.
+#: The fer-dk map; every profile carries its own - see profiles.py.
 FLASH_MAP = (
     ("signed app",       "signed_app",       "0x70100000"),
     ("detector weights", "detector_weights", "0x70380000"),
@@ -22,17 +23,26 @@ FLASH_MAP = (
 
 
 def _resolve(paths: Paths, key: str) -> Path:
+    # Lazy: a CMake profile has no build copy, and evaluating the model-zoo
+    # entries eagerly would raise on `None / str` before reaching its own key.
     return {
-        "signed_app": paths.signed_app,
-        "detector_weights": paths.buildcopy / "Model" / "STM32N6570-DK"
-                            / "network_atonbuf.xSPI2.bin",
-        "ecblob": paths.out / "ecblob.bin",
-        "fsbl": paths.buildcopy / "FSBL" / "ai_fsbl.hex",
-        "emotion_weights": paths.firmware / "Model" / "STM32N6570-DK"
-                           / "emotion_data.hex",
-        "stock": paths.firmware / "Binary" / "STM32N6570-DK"
-                 / "STM32N6570-DK_GettingStarted_FaceDetection.hex",
-    }[key]
+        "signed_app": lambda: paths.signed_app,
+        "detector_weights": lambda: paths.buildcopy / "Model" / "STM32N6570-DK"
+                                    / "network_atonbuf.xSPI2.bin",
+        "ecblob": lambda: paths.out / "ecblob.bin",
+        "fsbl": lambda: paths.buildcopy / "FSBL" / "ai_fsbl.hex",
+        "emotion_weights": lambda: paths.firmware / "Model" / "STM32N6570-DK"
+                                   / "emotion_data.hex",
+        "stock": lambda: paths.firmware / "Binary" / "STM32N6570-DK"
+                         / "STM32N6570-DK_GettingStarted_FaceDetection.hex",
+    }[key]()
+
+
+def _fer_only(paths: Paths, what: str) -> bool:
+    if paths.profile.name == "fer-dk":
+        return True
+    shell.bad(f"`{what}` belongs to the fer-dk project, not {paths.profile.name}")
+    return False
 
 
 def dev_mode(paths: Paths) -> str | None:
@@ -88,7 +98,8 @@ def _flash(paths: Paths, entries, title: str) -> None:
 
     if any(k == "signed_app" for _l, k, _a in entries):
         # Two guards, both refusing rather than warning - see image.py
-        if not image.check_aligned(paths.signed_app):
+        if not image.check_aligned(paths.signed_app,
+                                   required=paths.profile.required_payload_offset):
             shell.bad("refusing to flash - the image would not boot")
             return
         if not image.check_fresh(paths):
@@ -100,16 +111,28 @@ def _flash(paths: Paths, entries, title: str) -> None:
     print()
     if all_ok:
         shell.ok("all regions verified")
-        print("  NEXT: boot switch LEFT, power-cycle.")
+        if paths.profile.name == "fer-dk":
+            print("  NEXT: boot switch LEFT, power-cycle.")
+        else:
+            print("  NEXT: BOOT1 to flash boot (see UM3417 / silkscreen), power-cycle.")
     else:
         shell.bad("at least one region failed - do not expect the board to boot")
 
 
 def cmd_flash(paths: Paths) -> None:
+    if paths.profile.name != "fer-dk":
+        regions = ", ".join(f"{label} @{addr}" for label, _k, addr in paths.profile.flash_map)
+        _flash(paths, paths.profile.flash_map,
+               f"{paths.profile.name} flash ({regions})")
+        return
     _flash(paths, FLASH_MAP, "FULL four-region flash (app, weights, ecblob, FSBL)")
 
 
 def cmd_flash_app(paths: Paths) -> None:
+    if paths.profile.name != "fer-dk":
+        # single-stage image: the app IS the FSBL, there is nothing to keep
+        cmd_flash(paths)
+        return
     shell.note("keeping the FSBL currently in flash")
     _flash(paths, [e for e in FLASH_MAP if e[0] != "FSBL"],
            "flash app + weights + ecblob (FSBL untouched)")
@@ -117,7 +140,7 @@ def cmd_flash_app(paths: Paths) -> None:
 
 def cmd_flash_emotion(paths: Paths) -> None:
     shell.head("flash emotion weights @0x70400000")
-    if require_dev_mode(paths):
+    if _fer_only(paths, "flash-emotion") and require_dev_mode(paths):
         program(paths, _resolve(paths, "emotion_weights"), None,
                 "emotion weights (address baked into the hex)")
 
@@ -125,7 +148,7 @@ def cmd_flash_emotion(paths: Paths) -> None:
 def cmd_stock(paths: Paths) -> None:
     """ST's prebuilt image - the hardware/software bisect."""
     shell.head("flash ST's known-good prebuilt image")
-    if not require_dev_mode(paths):
+    if not _fer_only(paths, "stock") or not require_dev_mode(paths):
         return
     shell.note("self-contained (FSBL + app + detector weights); leaves 0x70400000")
     if program(paths, _resolve(paths, "stock"), None, "ST prebuilt image"):
@@ -136,8 +159,9 @@ def cmd_stock(paths: Paths) -> None:
 def cmd_check_image(paths: Paths, target: Path | None = None) -> None:
     shell.head("signed image alignment check")
     path = target or paths.signed_app
-    if image.check_aligned(path):
+    need = paths.profile.required_payload_offset
+    if image.check_aligned(path, required=need):
         image.check_fresh(paths)
     else:
-        shell.note("payload MUST start at 0x400; 0x240 means the sign command "
-                   "lacks -align")
+        shell.note(f"payload MUST start at 0x{need:X}; 0x240 means the sign "
+                   "command lacks -align")

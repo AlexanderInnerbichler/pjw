@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from . import shell
+from . import profiles, shell
 from .config import REQUIRED_PAYLOAD_OFFSET, Paths
 
 #: files whose sign command must carry -align
@@ -49,8 +49,10 @@ def payload_offset(path: Path) -> int | None:
     return None
 
 
-def check_aligned(path: Path, verbose: bool = True) -> bool:
-    if not Path(path).exists():
+def check_aligned(path: Path, verbose: bool = True,
+                  required: int = REQUIRED_PAYLOAD_OFFSET) -> bool:
+    """`required` comes from the profile; every known N6 image needs 0x400."""
+    if path is None or not Path(path).exists():
         if verbose:
             shell.bad(f"image missing: {path}", "run: pjw build")
         return False
@@ -60,10 +62,10 @@ def check_aligned(path: Path, verbose: bool = True) -> bool:
         if verbose:
             shell.bad(f"{path.name}: no vector table - is this a signed image?")
         return False
-    if off != REQUIRED_PAYLOAD_OFFSET:
+    if off != required:
         if verbose:
             shell.bad(
-                f"{path.name}: payload @0x{off:X}, must be 0x400 - will NOT boot",
+                f"{path.name}: payload @0x{off:X}, must be 0x{required:X} - will NOT boot",
                 "the sign command is missing -align; run: pjw doctor --fix")
         return False
 
@@ -106,7 +108,21 @@ def _sign_lines(text: str) -> list[str]:
 
 
 def check_sign_configs(paths: Paths, verbose: bool = True) -> bool:
-    """Every sign command in the build copy must pass -align."""
+    """Every sign command in the build copy must pass -align.
+
+    A CMake profile signs from pjw itself, so its one sign command is the
+    profile's argument list, and that is what gets checked."""
+    # getattr: callers may pass any object with the old Paths attributes
+    prof = getattr(paths, "profile", profiles.FER_DK)
+    if prof.is_cmake:
+        ok = "-align" in prof.sign_args
+        if verbose:
+            if ok:
+                shell.ok(f"profile {prof.name}: sign args carry -align")
+            else:
+                shell.bad(f"profile {prof.name}: sign args WITHOUT -align",
+                          "add -align to sign_args in pjw/profiles.py")
+        return ok
     if not paths.buildcopy:
         if verbose:
             shell.bad("no model-zoo build copy - cannot check sign commands",

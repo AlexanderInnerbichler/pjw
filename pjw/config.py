@@ -22,6 +22,9 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import profiles
+from .profiles import Profile
+
 try:                                     # 3.11+; the venv is 3.12
     import tomllib
 except ModuleNotFoundError:              # pragma: no cover
@@ -55,6 +58,10 @@ _SEARCH = {
         r"C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin\STM32_SigningTool_CLI.exe",
         "/opt/stm32cubeprog/bin/STM32_SigningTool_CLI",
     ],
+    # cmake and ninja come from PyPI (`uv sync --extra build`), so they sit
+    # next to the interpreter running pjw rather than anywhere global.
+    "cmake": [str(Path(sys.executable).parent / "cmake*")],
+    "ninja": [str(Path(sys.executable).parent / "ninja*")],
     "modelzoo": [
         str(Path.home() / "Desktop" / "stm32ai-modelzoo-services"),
         str(Path.home() / "stm32ai-modelzoo-services"),
@@ -62,10 +69,12 @@ _SEARCH = {
     ],
 }
 
-PROJECT = "STM32N6570-DK_GettingStarted_FaceDetection"
+# Defaults of the original project. The board-specific facts now live in
+# profiles.py; these names stay because the fer-dk code paths use them.
+PROJECT = profiles.FER_DK.artifact
 DEPLOY_CFG = "deployment_fd_n6_blazeface.yaml"
-EXTLOADER_NAME = "MX66UW1G45G_STM32N6570-DK.stldr"
-REQUIRED_PAYLOAD_OFFSET = 0x400          # see NOTES.md, the -align rule
+EXTLOADER_NAME = profiles.FER_DK.extloader
+REQUIRED_PAYLOAD_OFFSET = profiles.FER_DK.required_payload_offset   # NOTES.md, -align
 
 
 def _newest(patterns: list[str]) -> Path | None:
@@ -98,6 +107,9 @@ class Paths:
     signer: Path | None
     workspace: Path
     source: dict[str, str] = field(default_factory=dict)
+    profile: Profile = profiles.FER_DK
+    cmake: Path | None = None
+    ninja: Path | None = None
 
     # --- derived: the model-zoo build copy ---------------------------------
     # All None when the model zoo was not found. It usually is found, which is
@@ -107,7 +119,7 @@ class Paths:
     # must still run.
     @property
     def buildcopy(self) -> Path | None:
-        if not self.modelzoo:
+        if self.profile.is_cmake or not self.modelzoo:
             return None
         return self.modelzoo / "application_code" / "face_detection" / "STM32N6"
 
@@ -118,16 +130,19 @@ class Paths:
 
     @property
     def out(self) -> Path | None:
+        if self.profile.is_cmake:
+            # built in place, no copy - the source of record IS the build input
+            return self.firmware / "build"
         pd = self.project_dir
         return pd / "ModelZoo" if pd else None
 
     @property
     def signed_app(self) -> Path | None:
-        return self.out / f"{PROJECT}_signed.bin" if self.out else None
+        return self.out / f"{self.profile.artifact}_signed.bin" if self.out else None
 
     @property
     def elf(self) -> Path | None:
-        return self.out / f"{PROJECT}.elf" if self.out else None
+        return self.out / f"{self.profile.artifact}.elf" if self.out else None
 
     @property
     def venv_python(self) -> Path | None:
@@ -135,10 +150,29 @@ class Paths:
 
     @property
     def extloader(self) -> Path | None:
-        return self.programmer.parent / "ExternalLoader" / EXTLOADER_NAME if self.programmer else None
+        if not self.programmer:
+            return None
+        return self.programmer.parent / "ExternalLoader" / self.profile.extloader
+
+    @property
+    def toolchain_bin(self) -> Path | None:
+        """Directory holding arm-none-eabi-gcc: PATH first, then CubeIDE's copy.
+
+        CubeIDE bundles a plain GNU Arm toolchain, so the compiler stays open
+        source even when it is found inside a proprietary IDE's folder."""
+        gcc = shutil.which("arm-none-eabi-gcc")
+        if gcc:
+            return Path(gcc).parent
+        exe = _plugin(self.cubeide, "*gnu-tools-for-stm32*",
+                      Path("tools") / "bin" / "arm-none-eabi-gcc.exe")
+        return exe.parent if exe else None
 
     @property
     def objcopy(self) -> Path | None:
+        if self.profile.is_cmake and self.toolchain_bin:
+            for name in ("arm-none-eabi-objcopy.exe", "arm-none-eabi-objcopy"):
+                if (self.toolchain_bin / name).exists():
+                    return self.toolchain_bin / name
         return _plugin(self.cubeide, "*gnu-tools-for-stm32*",
                        Path("tools") / "bin" / "arm-none-eabi-objcopy.exe")
 
@@ -169,6 +203,11 @@ def _plugin(cubeide: Path | None, pattern: str, rel: Path) -> Path | None:
 
 
 def _load_toml(repo: Path | None) -> dict:
+    """The [paths] table of the first pjw.toml found."""
+    return _load_toml_doc(repo).get("paths", {})
+
+
+def _load_toml_doc(repo: Path | None) -> dict:
     """The first pjw.toml found: beside the driven project, or beside the tool.
 
     Both places matter now that this can be its own repository. In the firmware
@@ -179,13 +218,19 @@ def _load_toml(repo: Path | None) -> dict:
         for candidate in (root / CONFIG_NAME, root / "tools" / CONFIG_NAME):
             if candidate.exists() and tomllib:
                 with candidate.open("rb") as f:
-                    return tomllib.load(f).get("paths", {})
+                    return tomllib.load(f)
     return {}
 
 
 def load(repo: Path | None = None) -> Paths:
-    toml = _load_toml(repo)
+    doc = _load_toml_doc(repo)
+    toml = doc.get("paths", {})
     source: dict[str, str] = {}
+
+    pname = doc.get("project", {}).get("profile") or os.environ.get("PJW_PROFILE")
+    profile = profiles.get(pname)
+    source["profile"] = (CONFIG_NAME if doc.get("project", {}).get("profile")
+                         else "$PJW_PROFILE" if pname else "default")
 
     # The project being driven, which is NOT where this code lives once the
     # tool has its own repository. Guessing it from __file__ put `repo` at the
@@ -205,12 +250,15 @@ def load(repo: Path | None = None) -> Paths:
 
     if toml.get("firmware"):
         firmware = Path(toml["firmware"]).expanduser()
+        if not firmware.is_absolute():
+            firmware = repo / firmware
         source["firmware"] = CONFIG_NAME
     elif os.environ.get("PJW_FIRMWARE"):
         firmware = Path(os.environ["PJW_FIRMWARE"]).expanduser()
         source["firmware"] = "$PJW_FIRMWARE"
     else:
-        firmware = repo / "firmware" / "STM32N6-FaceDetection"
+        firmware = repo / ("firmware" if profile.is_cmake
+                           else Path("firmware") / "STM32N6-FaceDetection")
         source["firmware"] = "under repo"
 
     def resolve(key: str, env: str) -> Path | None:
@@ -221,8 +269,9 @@ def load(repo: Path | None = None) -> Paths:
             source[key] = f"${env}"
             return Path(os.environ[env]).expanduser()
         found = _newest(_SEARCH.get(key, []))
-        if found is None and key in ("programmer", "signer", "cubeide"):
-            which = shutil.which(Path(_SEARCH[key][0]).name)
+        if found is None and key in ("programmer", "signer", "cubeide",
+                                     "cmake", "ninja"):
+            which = shutil.which(Path(_SEARCH[key][0]).name.rstrip("*"))
             if which:
                 source[key] = "PATH"
                 return Path(which)
@@ -241,6 +290,9 @@ def load(repo: Path | None = None) -> Paths:
         workspace=Path(ws).expanduser() if ws else Path(
             os.environ.get("TEMP", "/tmp")) / "pjw_ws",
         source=source,
+        profile=profile,
+        cmake=resolve("cmake", "PJW_CMAKE") if profile.is_cmake else None,
+        ninja=resolve("ninja", "PJW_NINJA") if profile.is_cmake else None,
     )
 
 
@@ -248,6 +300,9 @@ def example_toml() -> str:
     return (
         "# Drop this next to the repository root as pjw.toml to override\n"
         "# anything the tool cannot discover on your machine.\n"
+        "[project]\n"
+        '# profile = "fer-dk"        # or "iot-nucleo" - see pjw/profiles.py\n'
+        "\n"
         "[paths]\n"
         '# modelzoo   = "D:/work/stm32ai-modelzoo-services"\n'
         '# cubeide    = "D:/ST/STM32CubeIDE/stm32cubeide.exe"\n'

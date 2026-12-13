@@ -38,6 +38,9 @@ MODEL_FILES = ("emotion.c", "emotion.h", "stai_emotion.c", "stai_emotion.h",
 
 
 def cmd_sync(paths: Paths, prune: bool = False) -> None:
+    if paths.profile.is_cmake:
+        shell.note(f"{paths.profile.name} builds in place - nothing to sync")
+        return
     shell.head("sync source-of-record -> build copy")
     for rel in SYNC_FILES:
         src, dst = paths.firmware / rel, paths.buildcopy / rel
@@ -80,6 +83,9 @@ def cmd_sync(paths: Paths, prune: bool = False) -> None:
 
 
 def cmd_build(paths: Paths) -> None:
+    if paths.profile.is_cmake:
+        cmake_build(paths)
+        return
     # Sync FIRST. CubeIDE builds the copy inside the model zoo, never the
     # source of record, so a build without this compiles the previous edit and
     # reports "0 errors, 0 warnings" for code that is not the code on disk.
@@ -118,6 +124,9 @@ def cmd_build(paths: Paths) -> None:
 
 def cmd_sign(paths: Paths) -> None:
     """The post-build steps the IDE does not do: ecblob split, then sign."""
+    if paths.profile.is_cmake:
+        cmake_sign(paths)
+        return
     shell.head("post-build: ecblob + sign (-align)")
     if not paths.elf.exists():
         shell.bad("no ELF to sign", "run: pjw build")
@@ -157,6 +166,10 @@ def cmd_assets(paths: Paths, argv: list[str]) -> None:
 def cmd_deploy(paths: Paths) -> None:
     """The model-zoo path: regenerate the network, build, and flash everything."""
     shell.head("model-zoo deploy (regenerate + build + COMPLETE flash)")
+    if paths.profile.is_cmake:
+        shell.bad(f"`deploy` is the model-zoo path; {paths.profile.name} uses "
+                  "`pjw build` then `pjw flash`")
+        return
     if not paths.venv_python.exists():
         shell.bad(f"venv missing: {paths.venv_python}")
         return
@@ -186,3 +199,82 @@ def cmd_deploy(paths: Paths) -> None:
         shell.bad("deploy did NOT complete - see the output above")
         if "failed to erase" in out:
             shell.note("flash controller wedged: UNPLUG and REPLUG the USB cable")
+
+
+# --- CMake profiles --------------------------------------------------------
+# No build copy, no IDE: the firmware directory is configured and built in
+# place, so there is nothing to sync and nothing that can go stale between the
+# source on disk and what gets compiled. CMake, Ninja and the GNU Arm toolchain
+# are all open source, which is the point - only signing and programming stay
+# with ST's tools, because the N6 boot ROM accepts nothing else.
+
+def cmake_build(paths: Paths) -> None:
+    shell.head(f"CMake build ({paths.profile.name})")
+    tc = paths.toolchain_bin
+    if not (shell.require(paths.cmake, "cmake", "uv sync --extra build")
+            and shell.require(paths.ninja, "ninja", "uv sync --extra build")
+            and shell.require(tc, "arm-none-eabi-gcc",
+                              "put it on PATH, or install STM32CubeIDE")):
+        return
+    if not (paths.firmware / "CMakeLists.txt").exists():
+        shell.bad(f"no CMakeLists.txt in {paths.firmware}",
+                  "set `firmware` in pjw.toml")
+        return
+
+    out = paths.out
+    if not (out / "build.ninja").exists():
+        rc, log = shell.run([
+            paths.cmake, "-S", paths.firmware, "-B", out, "-G", "Ninja",
+            f"-DCMAKE_MAKE_PROGRAM={paths.ninja.as_posix()}",
+            f"-DCMAKE_TOOLCHAIN_FILE={(paths.firmware / 'cmake' / 'arm-gcc.cmake').as_posix()}",
+            f"-DARM_TOOLCHAIN_DIR={tc.as_posix()}",
+            "-DCMAKE_BUILD_TYPE=Release",
+        ])
+        if rc != 0:
+            _tail(log)
+            shell.bad("cmake configure failed")
+            return
+        shell.ok("configured")
+
+    rc, log = shell.run([paths.cmake, "--build", out])
+    # warnings surfaced, not counted - same reasoning as the CubeIDE build
+    for line in log.splitlines():
+        if any(k in line for k in ("error:", "warning:", "undefined reference")):
+            shell.note(line.strip())
+    if rc != 0 or not paths.elf.exists():
+        _tail(log)
+        shell.bad("build failed - no ELF")
+        return
+    shell.ok(f"ELF built ({paths.elf.stat().st_size / 1024:.1f} KB)")
+    cmake_sign(paths)
+
+
+def cmake_sign(paths: Paths) -> None:
+    shell.head("objcopy + sign (-align)")
+    if not paths.elf or not paths.elf.exists():
+        shell.bad("no ELF to sign", "run: pjw build")
+        return
+    if not (shell.require(paths.objcopy, "arm-none-eabi-objcopy")
+            and shell.require(paths.signer, "STM32_SigningTool_CLI")):
+        return
+    raw = paths.out / f"{paths.profile.artifact}.bin"
+    steps = (
+        ([paths.objcopy, "-O", "binary", paths.elf, raw], "raw binary"),
+        # -s: silent, otherwise the tool waits for a keypress on overwrite
+        ([paths.signer, "-s", "-bin", raw, *paths.profile.sign_args,
+          "-o", paths.signed_app], "signed with -align"),
+    )
+    for cmd, label in steps:
+        rc, log = shell.run(cmd, cwd=paths.out)
+        if rc != 0:
+            _tail(log)
+            shell.bad(f"{label}: failed")
+            return
+        shell.ok(label)
+    image.check_aligned(paths.signed_app,
+                        required=paths.profile.required_payload_offset)
+
+
+def _tail(log: str, n: int = 15) -> None:
+    for line in log.strip().splitlines()[-n:]:
+        shell.note(line)

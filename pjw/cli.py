@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--prune", action="store_true",
                    help="also delete files the source no longer has")
 
-    _add(sub, "build", "headless CubeIDE build, then ecblob + sign")
+    _add(sub, "build", "build + sign (headless CubeIDE, or CMake - per profile)")
     _add(sub, "sign", "post-build only: extract the ecblob and sign with -align")
     _add(sub, "deploy", "model-zoo: regenerate the network, build, flash everything")
 
@@ -127,12 +127,14 @@ def main(argv: list[str] | None = None) -> int:
             capture.follow()
             return 0
         meta = provenance.snapshot(paths, repo=paths.repo)
+        meta["profile"] = paths.profile.name
         if args.label:
             meta["label"] = args.label
         out = args.out or capture.default_path(paths.data, args.label,
                                                provenance.tag(meta))
         shell.head("capture CSV telemetry")
-        n = capture.record(args.seconds, out, meta=meta)
+        n = capture.record(args.seconds, out, meta=meta,
+                           header_key=paths.profile.telemetry_key)
         if not n:
             shell.bad("no CSV rows captured",
                       "is `csv telemetry` ON in SETTINGS, and the board running?")

@@ -149,3 +149,14 @@ def test_boot_pin_parse(tmp_path, monkeypatch):
     monkeypatch.setattr(flash.shell, "run", lambda *_a, **_k: (
         1, "Error: failed to read the requested memory content\n"))
     assert flash.read_boot_pins(p) is None
+
+
+def test_flash_explains_a_busy_probe(tmp_path, monkeypatch, capsys):
+    """A probe held elsewhere lists every field as '-': not a board mismatch."""
+    p = config.load(_write_toml(tmp_path, "iot-nucleo"))
+    p.programmer = tmp_path / "x.exe"
+    p.programmer.write_text("")
+    monkeypatch.setattr(flash, "probe_boards", lambda _p: ["-"])
+    monkeypatch.setattr(flash, "dev_mode", lambda _p: pytest.fail("must not connect"))
+    assert flash.require_dev_mode(p) is False
+    assert "held by another program" in capsys.readouterr().out

@@ -75,6 +75,12 @@ def require_dev_mode(paths: Paths) -> bool:
     # project's four regions, with the other board's external loader, to
     # this board. A wrong loader is exactly what wedges the flash controller.
     boards = probe_boards(paths)
+    if boards and all(b == "-" for b in boards):
+        # SN, firmware and board all read "-" while another process holds
+        # the probe - seen after killing a gdbserver with taskkill /F.
+        shell.bad("the ST-LINK is held by another program (SN and board read '-') - refusing",
+                  "close debuggers/CubeIDE/CubeProgrammer; if none, UNPLUG and REPLUG USB")
+        return False
     if boards and paths.profile.board not in boards:
         shell.bad(f"ST-LINK reports {', '.join(boards)}, but profile "
                   f"{paths.profile.name} is for {paths.profile.board} - refusing",

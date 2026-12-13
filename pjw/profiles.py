@@ -44,6 +44,8 @@ class Profile:
     #: address of a register holding the latched boot pins, read before any
     #: write when the connect mode cannot tell the boot mode (None: not used)
     boot_status_reg: int | None = None
+    #: vector table of an image linked to run from RAM, for `pjw ram-run`
+    ram_vector_table: int | None = None
 
     @property
     def is_cmake(self) -> bool:
@@ -84,6 +86,7 @@ IOT_NUCLEO = Profile(
     connect=("mode=UR", "reset=HWrst"),
     dev_boot_hint="JP1 (BOOT0) at 0, JP2 (BOOT1) at 1 - dev boot, see UM3417 - then UNPLUG and REPLUG USB",
     boot_status_reg=0x56008100,     # SYSCFG_BOOTSR, RM0486
+    ram_vector_table=0x34180400,    # AXISRAM2, the FSBL load address
 )
 
 PROFILES = {p.name: p for p in (FER_DK, IOT_NUCLEO)}

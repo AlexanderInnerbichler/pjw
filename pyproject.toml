@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pjw"
-version = "1.2.0"
+version = "1.3.0"
 description = "Build, flash and measurement tooling for STM32N6 projects (profiles: fer-dk, iot-nucleo)"
 readme = "README.md"
 license = "MIT"

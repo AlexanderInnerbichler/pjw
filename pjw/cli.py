@@ -60,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add(sub, "flash-emotion", "emotion network weights -> 0x70400000")
     _add(sub, "stock", "ST's known-good prebuilt image (hardware bisect)")
 
+    rr = _add(sub, "ram-run", "load an ELF into RAM and start it (dev boot, no flash write)")
+    rr.add_argument("elf", nargs="?", type=Path, help="default: the current build's ELF")
+
     ci = _add(sub, "check-image", "verify a signed image's payload alignment")
     ci.add_argument("file", nargs="?", type=Path, help="default: the current build")
 
@@ -119,6 +122,9 @@ def main(argv: list[str] | None = None) -> int:
         flash.cmd_flash_emotion(paths)
     elif args.cmd == "stock":
         flash.cmd_stock(paths)
+    elif args.cmd == "ram-run":
+        from . import ramrun
+        ramrun.run(paths, args.elf)
     elif args.cmd == "check-image":
         flash.cmd_check_image(paths, args.file)
     elif args.cmd == "capture":
@@ -140,13 +146,22 @@ def main(argv: list[str] | None = None) -> int:
                       "is `csv telemetry` ON in SETTINGS, and the board running?")
         else:
             shell.ok(f"captured {n} data rows -> {out}")
-            rows = telemetry.load(out)
-            report.print_summary(rows)
-            if args.label:
-                for f in report.analyse(out, args.label):
-                    shell.ok(f"wrote {f.name}")
+            if paths.profile.telemetry_key == "cycle":
+                from . import iot_telemetry
+                if args.label:
+                    shell.ok(f"wrote {iot_telemetry.write_report(out, args.label).name}")
+            else:
+                rows = telemetry.load(out)
+                report.print_summary(rows)
+                if args.label:
+                    for f in report.analyse(out, args.label):
+                        shell.ok(f"wrote {f.name}")
     elif args.cmd == "analyse":
         shell.head(f"analysing {args.file.name}")
+        if paths.profile.telemetry_key == "cycle":
+            from . import iot_telemetry
+            shell.ok(f"wrote {iot_telemetry.write_report(args.file, args.label or args.file.stem).name}")
+            return 1 if shell.problems else 0
         try:
             for f in report.analyse(args.file, args.label or args.file.stem):
                 shell.ok(f"wrote {f.name}")

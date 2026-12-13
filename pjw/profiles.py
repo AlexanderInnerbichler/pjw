@@ -41,6 +41,9 @@ class Profile:
     connect: tuple[str, ...] = ("mode=HOTPLUG",)
     #: how to put this board into development boot - printed when it is not
     dev_boot_hint: str = "boot switch RIGHT (dev mode), then UNPLUG and REPLUG USB"
+    #: address of a register holding the latched boot pins, read before any
+    #: write when the connect mode cannot tell the boot mode (None: not used)
+    boot_status_reg: int | None = None
 
     @property
     def is_cmake(self) -> bool:
@@ -79,7 +82,8 @@ IOT_NUCLEO = Profile(
     # in either boot mode; connecting under hardware reset does (measured
     # 13.12.2026, ST-LINK V3J15M6, CubeProgrammer 2.22.0).
     connect=("mode=UR", "reset=HWrst"),
-    dev_boot_hint="BOOT1 to 2-3 (dev boot, see UM3417), then UNPLUG and REPLUG USB",
+    dev_boot_hint="JP1 (BOOT0) at 0, JP2 (BOOT1) at 1 - dev boot, see UM3417 - then UNPLUG and REPLUG USB",
+    boot_status_reg=0x56008100,     # SYSCFG_BOOTSR, RM0486
 )
 
 PROFILES = {p.name: p for p in (FER_DK, IOT_NUCLEO)}

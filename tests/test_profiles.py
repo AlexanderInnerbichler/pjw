@@ -124,3 +124,28 @@ def test_flash_refuses_a_board_the_profile_is_not_for(tmp_path, monkeypatch):
     monkeypatch.setattr(flash, "probe_boards", lambda _p: ["NUCLEO-N657X0-Q"])
     monkeypatch.setattr(flash, "dev_mode", lambda _p: pytest.fail("must not connect"))
     assert flash.require_dev_mode(p) is False
+
+
+@pytest.mark.parametrize("pins, ok", [(None, False), (0x0, False), (0x1, False),
+                                      (0x3, False), (0x2, True)])
+def test_nucleo_writes_only_in_dev_boot(tmp_path, monkeypatch, pins, ok):
+    """Under reset the core answers in flash boot too; only BOOTSR tells.
+    None = unreadable = flash boot (the boot ROM closed the debug port)."""
+    p = config.load(_write_toml(tmp_path, "iot-nucleo"))
+    p.programmer = tmp_path / "STM32_Programmer_CLI.exe"
+    p.programmer.write_text("")
+    monkeypatch.setattr(flash, "probe_boards", lambda _p: ["NUCLEO-N657X0-Q"])
+    monkeypatch.setattr(flash, "dev_mode", lambda _p: "Device ID : 0x486")
+    monkeypatch.setattr(flash, "read_boot_pins", lambda _p: pins)
+    assert flash.require_dev_mode(p) is ok
+
+
+def test_boot_pin_parse(tmp_path, monkeypatch):
+    p = config.load(_write_toml(tmp_path, "iot-nucleo"))
+    p.programmer = tmp_path / "x.exe"
+    monkeypatch.setattr(flash.shell, "run", lambda *_a, **_k: (
+        0, "  Address:      : 0x56008100\n0x56008100 : 00000002\n"))
+    assert flash.read_boot_pins(p) == 0x2
+    monkeypatch.setattr(flash.shell, "run", lambda *_a, **_k: (
+        1, "Error: failed to read the requested memory content\n"))
+    assert flash.read_boot_pins(p) is None

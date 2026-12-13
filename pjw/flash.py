@@ -90,13 +90,44 @@ def require_dev_mode(paths: Paths) -> bool:
         # Under reset the core answers in EITHER boot mode, so reaching it
         # proves nothing about the jumpers - and writing external flash from
         # flash boot fails with "failed to erase memory" and wedges the
-        # controller (measured on the Nucleo, 13.12.2026).
-        shell.ok("core reachable under reset")
-        shell.warn("this cannot tell the boot mode - the board MUST be in dev boot")
-        shell.note(paths.profile.dev_boot_hint)
-    else:
-        shell.ok("core reachable - dev mode")
+        # controller (happened twice on the Nucleo, 13.12.2026). The boot
+        # pins themselves are readable, so read them and refuse.
+        return require_boot_pins(paths)
+    shell.ok("core reachable - dev mode")
     return True
+
+
+def read_boot_pins(paths: Paths) -> int | None:
+    """SYSCFG_BOOTSR (bit 0 BOOT0, bit 1 BOOT1), or None if unreadable.
+
+    Unreadable is itself an answer: in flash boot the boot ROM closes the
+    debug port before the read gets through."""
+    addr = paths.profile.boot_status_reg
+    _rc, out = shell.run([paths.programmer, "-c", "port=swd", *paths.profile.connect,
+                          "-r32", f"0x{addr:08X}", "4"], timeout=40)
+    for line in out.splitlines():
+        if line.strip().lower().startswith(f"0x{addr:08x}"):
+            try:
+                return int(line.split(":", 1)[1].split()[0], 16)
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def require_boot_pins(paths: Paths) -> bool:
+    pins = read_boot_pins(paths)
+    if pins is None:
+        shell.bad("boot pins unreadable - the board is in FLASH boot; refusing to write",
+                  paths.profile.dev_boot_hint)
+        return False
+    boot0, boot1 = pins & 1, (pins >> 1) & 1
+    if boot0 == 0 and boot1 == 1:
+        shell.ok(f"boot pins BOOT0=0 BOOT1=1 (SYSCFG_BOOTSR=0x{pins:X}) - dev boot")
+        return True
+    shell.bad(f"boot pins BOOT0={boot0} BOOT1={boot1} (SYSCFG_BOOTSR=0x{pins:X}), "
+              "dev boot needs BOOT0=0 BOOT1=1 - refusing to write",
+              paths.profile.dev_boot_hint)
+    return False
 
 
 def program(paths: Paths, file: Path, addr: str | None, label: str) -> bool:

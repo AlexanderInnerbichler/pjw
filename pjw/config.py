@@ -212,13 +212,21 @@ def _load_toml_doc(repo: Path | None) -> dict:
 
     Both places matter now that this can be its own repository. In the firmware
     checkout the config sits at the root; installed separately, it sits next to
-    the package and names the firmware it drives."""
-    roots = [r for r in (repo, REPO, Path.cwd()) if r]
+    the package and names the firmware it drives. As a submodule at
+    <project>/tools/pjw, the project's own pjw.toml two levels up wins over
+    anything beside the tool.
+
+    The directory the file was found in is returned as "_dir", so relative
+    paths inside it mean the same thing from whatever directory pjw runs in."""
+    superproject = REPO.parents[1] if REPO.parent.name == "tools" else None
+    roots = [r for r in (repo, superproject, REPO, Path.cwd()) if r]
     for root in roots:
         for candidate in (root / CONFIG_NAME, root / "tools" / CONFIG_NAME):
             if candidate.exists() and tomllib:
                 with candidate.open("rb") as f:
-                    return tomllib.load(f)
+                    doc = tomllib.load(f)
+                doc["_dir"] = candidate.parent
+                return doc
     return {}
 
 
@@ -238,6 +246,8 @@ def load(repo: Path | None = None) -> Paths:
     if repo is None:
         if toml.get("repo"):
             repo = Path(toml["repo"]).expanduser()
+            if not repo.is_absolute():
+                repo = (doc["_dir"] / repo).resolve()
             source["repo"] = CONFIG_NAME
         elif os.environ.get("PJW_REPO"):
             repo = Path(os.environ["PJW_REPO"]).expanduser()
@@ -246,6 +256,7 @@ def load(repo: Path | None = None) -> Paths:
             repo = REPO
             source["repo"] = "this checkout"
     else:
+        repo = Path(repo).resolve()       # `--repo .` must survive a cwd change
         source["repo"] = "argument"
 
     if toml.get("firmware"):

@@ -91,3 +91,18 @@ def test_flash_resolver_does_not_touch_the_model_zoo(tmp_path):
     """The resolver used to build every path eagerly and raised on None."""
     p = config.load(_write_toml(tmp_path, "iot-nucleo"))
     assert flash._resolve(p, "signed_app") == p.signed_app
+
+
+def test_relative_repo_is_relative_to_the_toml_not_the_cwd(tmp_path, monkeypatch):
+    """A project's pjw.toml says `repo = "."`; that must not mean the cwd."""
+    proj = tmp_path / "course"
+    proj.mkdir()
+    (proj / "pjw.toml").write_text(
+        '[project]\nprofile = "iot-nucleo"\n[paths]\nrepo = "."\nfirmware = "firmware"\n')
+    monkeypatch.chdir(tmp_path)                       # somewhere else entirely
+    doc = config._load_toml_doc(proj)
+    assert doc["_dir"] == proj
+    monkeypatch.setattr(config, "_load_toml_doc", lambda _r: doc)
+    p = config.load()
+    assert p.repo == proj.resolve()
+    assert p.firmware == proj.resolve() / "firmware"

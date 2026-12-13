@@ -118,3 +118,20 @@ iteration, so a capture costs a wait for VSYNC plus a whole frame — settling
 near two frame periods. Loop times therefore cluster at multiples of 33.3 ms
 rather than spreading out. If a capture shows a smooth distribution, something
 has changed. See `docs/measurements.md`.
+
+## 8. NUCLEO-N657X0-Q (profile iot-nucleo)
+
+- **HOTPLUG never finds the core**, in any boot mode ("Unable to get core
+  ID"). A connect under reset (`mode=UR reset=HWrst`) does, and the profile
+  uses it. It works in **flash boot too**, so a reachable core says nothing
+  about the jumpers. Writing external flash from flash boot fails with
+  "failed to erase memory" and wedges the controller (section 4).
+- **Read the boot pins, don't trust the labels.** `SYSCFG_BOOTSR` at
+  `0x56008100` (bit 0 BOOT0, bit 1 BOOT1) holds the latched levels. The
+  board read `0x3` while "in flash boot": the boot ROM sat in the
+  serial-bootloader loop (PC 0x18003514), AXISRAM stayed empty, no UART
+  output. The image itself was fine. Loaded into RAM by gdb (`load`, VTOR,
+  SP, PC = Reset_Handler) it ran to the ThreadX scheduler. With both pins at
+  0 it booted from flash. In flash boot the BOOTSR read fails, because the
+  boot ROM closes debug. That failure is itself the confirmation.
+- The user LEDs are **active-low** (LD1 blue PG8, LD2 red PG10, LD3 green PG0).
